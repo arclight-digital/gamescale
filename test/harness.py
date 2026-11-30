@@ -126,6 +126,11 @@ def run(argv, state, reject_call=None):
                 return None
             raise AssertionError("unexpected method %s" % name)
 
+        # The keeper subscribes to MonitorsChanged. No signal ever arrives
+        # here, so what a `watch` run exercises is its stand-down tick.
+        def connect(self, _signal, _handler):
+            return 1
+
     class StubProxyClass:
         @staticmethod
         def new_for_bus_sync(**_kwargs):

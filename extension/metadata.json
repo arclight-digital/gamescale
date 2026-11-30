@@ -3,8 +3,8 @@
     "name": "gamescale",
     "description": "Top-bar indicator while gamescale holds the desktop at game scale. Hides the accessibility icon when gamescale's font compensation is what triggered it.",
     "url": "https://github.com/arclight-digital/gamescale",
-    "version": 6,
-    "version-name": "2.0.4",
+    "version": 7,
+    "version-name": "2.1.0",
     "shell-version": [
         "48",
         "49",

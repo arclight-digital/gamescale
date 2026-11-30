@@ -262,4 +262,58 @@ t.equal("hold with no scale fails", r.code, 1)
 r = h.run(["hold", "x"], h.reply(ONE, [h.logical("eDP-1")]))
 t.equal("hold with a malformed scale fails", r.code, 1)
 
+# --- the keeper standing down -------------------------------------------------
+# `watch` holds the scale for as long as the run file names its run, checking on
+# a 2s tick. The run file sits in a directory a sandbox can write, so a symlink
+# or a FIFO there must read as "not ours", never be followed and never hang it.
+# Wrongly reading "not ours" would quietly end the keeper for every run, so the
+# first case is the one that matters: it stays up while the file is right.
+import os  # noqa: E402
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+KEEP_STATE = h.reply(ONE, [h.logical("eDP-1", scale=1.0)])
+
+
+def keeper(run_file, run_id, change=None, after=0.0):
+    """Seconds `watch` stayed up; `change` runs on another thread after `after`."""
+    if change:
+        threading.Timer(after, change).start()
+    started = time.monotonic()
+    result = h.run(["watch", "1", run_file, run_id], KEEP_STATE)
+    return time.monotonic() - started, result
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    run_file = os.path.join(tmp, "run")
+    with open(run_file, "w") as handle:
+        handle.write("4242-77\n")
+    took, r = keeper(run_file, "4242-77", lambda: os.unlink(run_file), after=3.0)
+    t.check("the keeper stays up while the run file names its run",
+            took >= 3.0, f"stood down after {took:.1f}s")
+    t.check("and stands down once the run file goes",
+            took < 7.0 and r.code == 0, f"took {took:.1f}s, exit {r.code}")
+
+    with open(run_file, "w") as handle:
+        handle.write("someone-else\n")
+    took, r = keeper(run_file, "4242-77")
+    t.check("a run file naming another run stands it down",
+            took < 4.0, f"took {took:.1f}s")
+    os.unlink(run_file)
+
+    target = os.path.join(tmp, "target")
+    with open(target, "w") as handle:
+        handle.write("4242-77\n")
+    os.symlink(target, run_file)
+    took, r = keeper(run_file, "4242-77")
+    t.check("a run file planted as a symlink is not followed",
+            took < 4.0, f"took {took:.1f}s")
+    os.unlink(run_file)
+
+    os.mkfifo(run_file)
+    took, r = keeper(run_file, "4242-77")
+    t.check("a run file planted as a FIFO does not hang it",
+            took < 4.0, f"took {took:.1f}s")
+
 t.done()

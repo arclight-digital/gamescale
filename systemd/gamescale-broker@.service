@@ -1,0 +1,11 @@
+[Unit]
+Description=gamescale broker for one sandboxed game
+Documentation=https://github.com/arclight-digital/gamescale
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/gamescale --broker
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes

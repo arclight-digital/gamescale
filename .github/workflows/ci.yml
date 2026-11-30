@@ -61,6 +61,12 @@ jobs:
       - name: sandboxed branch and doctor
         run: ./test/sandbox_test.sh
         timeout-minutes: 3
+      # The broker is where a sandboxed launcher's request becomes something
+      # done in your session. Hostile requests and planted files are asserted
+      # here, and the sandbox's side runs end to end over a real socket.
+      - name: broker
+        run: ./test/broker_test.sh
+        timeout-minutes: 3
       # Per-launch environment, per-game defaults and env-only mode. The
       # expansion table's variable names are pinned here as literals, so a
       # shorthand quietly changing what it exports fails CI rather than

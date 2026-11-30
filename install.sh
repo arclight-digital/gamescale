@@ -9,8 +9,9 @@
 #   ./install.sh
 #
 # Installs the script, grants the launchers you name what they need to reach
-# the host session, installs the login reconcile unit and the top-bar indicator
-# extension, and runs --doctor. Everything it does is printed and individually
+# the host session, installs the login reconcile unit, the broker sandboxed
+# launchers reach the session through, and the top-bar indicator extension,
+# and runs --doctor. Everything it does is printed and individually
 # reversible; nothing needs root.
 #
 #   --platform NAME...   which launchers to grant (default: steam)
@@ -41,7 +42,7 @@
 #   GAMESCALE_REF          tag to install               (default: latest release)
 #   GAMESCALE_BINDIR       install location             (default: ~/.local/bin)
 #   GAMESCALE_NO_FLATPAK   1 to skip launcher grants entirely
-#   GAMESCALE_NO_UNIT      1 to skip the login reconcile unit
+#   GAMESCALE_NO_UNIT      1 to skip the login reconcile unit and the broker
 #   GAMESCALE_NO_EXTENSION 1 to skip the top-bar indicator extension
 #   GAMESCALE_NO_VERIFY    1 to install without checking the checksum
 
@@ -132,7 +133,7 @@ gamescale installer
   GAMESCALE_REF        tag to install               (default: latest release)
   GAMESCALE_BINDIR     install location             (default: ~/.local/bin)
   GAMESCALE_NO_FLATPAK 1 to skip launcher grants entirely
-  GAMESCALE_NO_UNIT    1 to skip the login reconcile unit
+  GAMESCALE_NO_UNIT    1 to skip the login reconcile unit and the broker
   GAMESCALE_NO_EXTENSION 1 to skip the top-bar indicator extension
   GAMESCALE_NO_VERIFY  1 to install without checking the checksum
 
@@ -260,16 +261,26 @@ if [ "$MODE" = "uninstall" ]; then
     fi
 
     if command -v systemctl >/dev/null 2>&1; then
-        if [ "$DRY" = 1 ]; then
-            act systemctl --user disable --now gamescale-reconcile.service
-        else
-            systemctl --user disable --now gamescale-reconcile.service >/dev/null 2>&1 || true
-        fi
-        unit="$HOME/.config/systemd/user/gamescale-reconcile.service"
-        if [ -e "$unit" ]; then
-            act rm -f "$unit"
+        removed=""
+        for unit in gamescale-reconcile.service gamescale-broker.socket; do
+            if [ "$DRY" = 1 ]; then
+                act systemctl --user disable --now "$unit"
+            else
+                systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+            fi
+        done
+        # The broker's template has no [Install] and is never enabled itself;
+        # stopping the socket leaves its running instances, each one a game.
+        for unit in gamescale-reconcile.service gamescale-broker.socket \
+                    gamescale-broker@.service; do
+            path="$HOME/.config/systemd/user/$unit"
+            [ -e "$path" ] || continue
+            act rm -f "$path"
+            removed="$removed $unit"
+        done
+        if [ -n "$removed" ]; then
             [ "$DRY" = 1 ] || systemctl --user daemon-reload >/dev/null 2>&1 || true
-            note "removed gamescale-reconcile.service"
+            note "removed$removed"
         fi
     fi
 
@@ -546,9 +557,9 @@ else
     if [ "$DRY" = 1 ]; then
         act "$TARGET" --install-unit
     elif "$TARGET" --install-unit >/dev/null 2>&1; then
-        say "installed gamescale-reconcile.service"
+        say "installed gamescale-reconcile.service and gamescale-broker.socket"
     else
-        warn "could not install the login reconcile unit (gamescale --install-unit to retry)"
+        warn "could not install the login reconcile unit and broker (gamescale --install-unit to retry)"
     fi
 fi
 

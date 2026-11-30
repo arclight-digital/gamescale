@@ -3,6 +3,45 @@
 Dates are release dates. "Stranding" below means a desktop left at 1× scale,
 which is the failure this tool exists not to cause.
 
+## 2.1.0 — 2026-11-30
+
+### Added
+
+- **A broker, so a Flatpak launcher no longer needs to run host commands.**
+  Inside a sandbox, every host action used to go through `flatpak-spawn
+  --host`, which needs `--talk-name=org.freedesktop.Flatpak`. That grant lets
+  anything in the launcher (every game, every mod, the launcher's web view) run
+  any command on the host, whether or not gamescale is ever used.
+  `gamescale-broker.socket` is a user unit listening at
+  `~/.local/state/gamescale/broker.sock`, a directory the launcher is already
+  granted. Each connection starts `gamescale --broker` on the host, which
+  takes one fixed request (a scale, three switches and an appid), validates
+  every field, and runs the host half of a run: the lock, the state file, the
+  1× layout, the font and cursor compensation, the keeper and the watchdog.
+  The sandbox holds the connection while the game runs, says `stop` when it
+  exits, and waits for the restore, so the desktop is back before the
+  launcher sees the game end. If the sandbox dies without saying so, the
+  connection closes and the broker restores then. The connection is
+  inherited by the game, so a wrapper killed on its own restores nothing
+  under a game that is still running. `gamescale --install-unit` installs and
+  starts it. `--doctor` and `--status` work inside the sandbox through it.
+  With no broker listening, `flatpak-spawn` is still used.
+- `systemd/` holds the broker's units with `ExecStart=/usr/bin/gamescale`,
+  for an OS image to ship in `/usr/lib/systemd/user`.
+
+### Fixed
+
+- **Files the sandbox can plant no longer redirect the host's writes.** The
+  state, run, last-run and `games.conf` files were written as `<name>.new`
+  and renamed, and the lock was opened for append, so a symlink planted under
+  one of those names made the host write or create through it. That did not
+  matter while the launcher could already run anything on the host; with the
+  broker it would. Writes now go to a fresh `mktemp` and are renamed over the
+  name. The lock is opened read-only and replaced if it is not a plain file.
+  Reads take regular files only, so a planted FIFO cannot hang a restore. The
+  keeper opens the run file without following links, and the indicator's
+  stale-run probe checks the lock is a plain file before `flock` touches it.
+
 ## 2.0.4 — 2026-11-03
 
 ### Changed

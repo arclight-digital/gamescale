@@ -17,21 +17,32 @@
 # below stranded on top of the desktop's own scale. The keeper watches
 # MonitorsChanged and re-asserts.
 #
+# Inside a Flatpak, the host half runs in the BROKER: gamescale-broker.socket
+# listens in the state directory the launcher can already write, and each
+# connection starts `gamescale --broker` on the host. The sandbox sends one
+# fixed request (a scale and three switches), never a command, and holds the
+# connection for the game's lifetime; the broker restores when told to stop or
+# when the connection closes, however the sandbox went away. Without a broker,
+# flatpak-spawn --host is still used, which needs --talk-name=
+# org.freedesktop.Flatpak — a grant that lets the launcher run anything on the
+# host.
+#
 # SETUP
 #
 #   mkdir -p ~/.local/bin ~/.local/state/gamescale
 #   cp gamescale.sh ~/.local/bin/gamescale && chmod +x ~/.local/bin/gamescale
+#   gamescale --install-unit
 #
 #   flatpak override --user \
 #       --filesystem="$HOME/.local/bin:ro" \
 #       --filesystem="$HOME/.local/state/gamescale:create" \
-#       --talk-name=org.freedesktop.Flatpak \
 #       --env=PATH="/app/bin:/app/utils/bin:/usr/bin:$HOME/.local/bin" \
 #       com.valvesoftware.Steam
 #
 #   gamescale --doctor          verify every moving part
 #   gamescale --restore         put the display back if a run left it at 1x
-#   gamescale --install-unit    install the login reconcile service
+#   gamescale --install-unit    install the login reconcile service and the
+#                               broker for sandboxed launchers
 #   gamescale --version         print the installed version
 #
 #   Steam launch option:  gamescale %command%
@@ -90,7 +101,7 @@ set -uo pipefail
 
 # The script is copied to ~/.local/bin, so nothing else on the system records
 # which release it came from. Release CI refuses a tag that disagrees.
-readonly VERSION="2.0.4"
+readonly VERSION="2.1.0"
 
 readonly IFACE_SCHEMA="org.gnome.desktop.interface"
 # 12h ceiling. On reaching it the watchdog gives up WITHOUT restoring — a game
@@ -139,6 +150,7 @@ case "${1:-}" in
                     if [[ $# -gt 0 ]]; then STATUS_APPID="$1"; shift; fi ;;
     --restore)      MODE="restore";  shift ;;
     --watchdog)     MODE="watchdog"; shift ;;
+    --broker)       MODE="broker";   shift ;;
     --doctor)       MODE="doctor";   shift ;;
     --install-unit) MODE="install";  shift ;;
     --set-game)     MODE="setgame";  shift
@@ -161,7 +173,9 @@ fi
 # ---------------------------------------------------------------------------
 
 NO_SCALE=0
-NO_FONT=0; [[ "${GAMESCALE_NO_FONT:-0}" == "1" ]] && NO_FONT=1
+NO_FONT=0;  [[ "${GAMESCALE_NO_FONT:-0}"  == "1" ]] && NO_FONT=1
+NO_WATCH=0; [[ "${GAMESCALE_NO_WATCH:-0}" == "1" ]] && NO_WATCH=1
+NO_KEEP=0;  [[ "${GAMESCALE_NO_KEEP:-0}"  == "1" ]] && NO_KEEP=1
 # Any flag at all, not the individual flags, is what turns the lookup off.
 EXPLICIT=0
 SAW_SCALE_OPT=0
@@ -324,26 +338,113 @@ give_up() {
     # Drop the lock first, so a run that gave up doesn't hold the next launch
     # off for the lifetime of the game it is about to exec.
     [[ "${HAVE_LOCK:-0}" == 1 ]] && exec 9>&-
+    # The broker's "launch unmodified" is telling the sandbox so, which then
+    # launches the game itself. An answered request is not a failed unit.
+    if [[ "$MODE" == "broker" ]]; then
+        reply "no $msg"
+        exit 0
+    fi
     [[ "$MODE" == "run" && $# -gt 0 ]] && exec "$@"
     exit 1
 }
 
 # ---------------------------------------------------------------------------
-# Host plumbing. Inside the Steam flatpak, gdctl/gsettings/systemd-run all
-# live on the host and need the org.freedesktop.Flatpak portal to reach.
+# The broker's request: one line, read before anything else can write to the
+# connection. Every field is checked against a fixed shape and only the
+# validated scale goes anywhere near an argv; the reply is one of a few fixed
+# words. The broker runs in your session on behalf of a sandbox, so it must
+# never become a way to run something.
+#
+#   gamescale/1 ping                     pong <version>
+#   gamescale/1 start scale=<n> [font=0|1] [keep=0|1] [watch=0|1] [app=<id>]
+#                                        ok scaled     held until stop or EOF
+#                                        ok unchanged  nothing to hold
+#                                        no <reason>   launch unmodified
+#   stop                                 restored, or no <reason>
+#
+# font, keep and watch are the sandbox's -f, GAMESCALE_NO_KEEP and
+# GAMESCALE_NO_WATCH; app is the Steam appid, for the journal only.
+# ---------------------------------------------------------------------------
+
+if [[ "$MODE" == "broker" ]]; then
+    # The connection moves to 3 and 4 and stdout goes to the journal, so no
+    # stray echo below, ours or a child's, can reach the sandbox.
+    exec 3<&0 4>&1 </dev/null >&2
+    # A sandbox that hangs up early must not kill us mid-restore.
+    trap '' PIPE
+    reply() { printf '%s\n' "${*//[^[:print:]]/ }" >&4 2>/dev/null; return 0; }
+    refuse() { warn "broker: $1"; reply "no $1"; exit 0; }
+
+    REQUEST=""
+    if ! IFS= read -r -t 10 -n 256 -u 3 REQUEST || [[ ${#REQUEST} -ge 256 ]]; then
+        refuse "bad request"
+    fi
+    read -ra WORDS <<<"$REQUEST"
+    [[ "${WORDS[0]:-}" == "gamescale/1" ]] || refuse "unsupported protocol"
+    case "${WORDS[1]:-}" in
+        ping)  [[ ${#WORDS[@]} -eq 2 ]] || refuse "bad request"
+               reply "pong $VERSION"
+               exit 0 ;;
+        start) ;;
+        *)     refuse "bad request" ;;
+    esac
+
+    GAME_SCALE=""; NO_FONT=0; NO_KEEP=0; NO_WATCH=0; BROKER_APP=""
+    seen=" "
+    for word in "${WORDS[@]:2}"; do
+        key="${word%%=*}"; value="${word#*=}"
+        [[ "$word" == *=* && "$seen" != *" $key "* ]] || refuse "bad request"
+        seen+="$key "
+        case "$key" in
+            scale) is_number "$value" || refuse "bad scale"
+                   GAME_SCALE="$value" ;;
+            font)  [[ "$value" == [01] ]] || refuse "bad request"
+                   [[ "$value" == 0 ]] && NO_FONT=1 ;;
+            keep)  [[ "$value" == [01] ]] || refuse "bad request"
+                   [[ "$value" == 0 ]] && NO_KEEP=1 ;;
+            watch) [[ "$value" == [01] ]] || refuse "bad request"
+                   [[ "$value" == 0 ]] && NO_WATCH=1 ;;
+            app)   is_integer "$value" && [[ ${#value} -le 12 ]] || refuse "bad request"
+                   BROKER_APP="$value" ;;
+            *)     refuse "bad request" ;;
+        esac
+    done
+    # mutter tops out at 4; anything past it is not a scale but a typo.
+    if [[ -z "$GAME_SCALE" ]] \
+            || ! awk -v s="$GAME_SCALE" 'BEGIN { exit !(s > 0 && s <= 4) }'; then
+        refuse "bad scale"
+    fi
+    warn "broker: start at ${GAME_SCALE}x${BROKER_APP:+ for app $BROKER_APP}"
+fi
+
+# ---------------------------------------------------------------------------
+# Host plumbing. Inside a Flatpak, mutter, gsettings and systemd-run all live
+# on the host. The broker is the way there; flatpak-spawn --host, which needs
+# the org.freedesktop.Flatpak portal, is the fallback.
 # ---------------------------------------------------------------------------
 
 # Overridable purely so tests can drive the sandboxed branch.
 readonly FLATPAK_INFO="${GAMESCALE_FLATPAK_INFO:-/.flatpak-info}"
+# $HOME is the same path inside a Flatpak as on the host, and so is the state
+# directory, so one value names the socket from both sides.
+readonly BROKER_SOCK="${GAMESCALE_BROKER_SOCK:-$HOME/.local/state/gamescale/broker.sock}"
 
+# Through the broker, the sandbox does its own state-directory work (games.conf,
+# the last-run records), so host() runs things here, and everything that needs
+# the session is either sent as the one request or reported as host-only.
 IN_FLATPAK=0
+VIA_BROKER=0
 HOST=()
 if [[ -f "$FLATPAK_INFO" ]]; then
     IN_FLATPAK=1
-    if command -v flatpak-spawn >/dev/null 2>&1; then
+    # The socket first: flatpak-spawn is in every runtime whether or not the
+    # app may use it, so finding the binary decides nothing.
+    if [[ -S "$BROKER_SOCK" ]]; then
+        VIA_BROKER=1
+    elif command -v flatpak-spawn >/dev/null 2>&1; then
         HOST=(flatpak-spawn --host)
     else
-        give_up "inside flatpak but flatpak-spawn is missing" "$@"
+        give_up "inside flatpak but flatpak-spawn is missing and no gamescale broker listens at $BROKER_SOCK" "$@"
     fi
 fi
 
@@ -358,6 +459,167 @@ HOST_SELF="$SELF"
 readonly HOST_SELF
 # shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
 have_host() { host sh -c 'command -v -- "$1" >/dev/null 2>&1' sh "$1"; }
+
+# The sandbox's side of the broker, run with the sandbox's own python3 (bash
+# cannot open a unix socket, and neither Steam's runtime nor GNOME's ships
+# socat). -I, so nothing in the game's directory can stand in for a module.
+#
+#   client SOCKET ping                  print the broker's answer
+#   client SOCKET start REQUEST ARGV... run ARGV at the scale REQUEST asks for
+#
+# The game runs as a child, not in place of this process: when it exits, this
+# says stop and waits for the restore, the way the trap used to, so the desktop
+# is back before the launcher sees the game end. The connection is also
+# inherited by the game, so a client killed outright leaves the game holding
+# it, and the broker sees EOF only once the game is gone as well. The body is
+# kept apart from the display program's PY heredoc, which a test extracts.
+read -r -d '' BROKER_CLIENT <<'CLIENT' || true
+import os
+import signal
+import socket
+import subprocess
+import sys
+
+CONNECT_TIMEOUT = 60
+RESTORE_TIMEOUT = 30
+
+
+def say(message):
+    print("gamescale: %s" % message, file=sys.stderr)
+
+
+def readline(sock):
+    data = b""
+    while not data.endswith(b"\n") and len(data) < 512:
+        chunk = sock.recv(512 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data.decode("ascii", "replace").strip()
+
+
+def connect(path, request):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(CONNECT_TIMEOUT)
+    sock.connect(path)
+    sock.sendall(request.encode("ascii") + b"\n")
+    return sock, readline(sock)
+
+
+def reason(exc):
+    return exc.strerror or str(exc) or type(exc).__name__
+
+
+def unmodified(argv, message=None):
+    if message:
+        say(message)
+    # Python starts with these ignored, and an ignored signal survives exec;
+    # the game gets them the way a shell's exec would have left them.
+    for name in ("SIGPIPE", "SIGXFSZ"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        say("cannot run %s: %s" % (argv[0], reason(exc)))
+        raise SystemExit(127)
+
+
+path, verb = sys.argv[1], sys.argv[2]
+
+if verb == "ping":
+    try:
+        sock, reply = connect(path, "gamescale/1 ping")
+        sock.close()
+    except OSError as exc:
+        print("unreachable: %s" % reason(exc))
+        raise SystemExit(1)
+    print(reply or "no answer")
+    raise SystemExit(0 if reply.startswith("pong ") else 1)
+
+request, argv = sys.argv[3], sys.argv[4:]
+try:
+    sock, reply = connect(path, request)
+except OSError as exc:
+    unmodified(argv, "cannot reach the gamescale broker (%s); launching unmodified"
+               % reason(exc))
+
+if reply != "ok scaled":
+    sock.close()
+    if reply == "ok unchanged":
+        unmodified(argv)
+    if reply.startswith("no "):
+        unmodified(argv, reply[3:])
+    unmodified(argv, "the gamescale broker gave no answer; launching unmodified")
+
+sock.settimeout(None)
+sock.set_inheritable(True)
+status = 127
+try:
+    # close_fds=False: whatever the launcher handed the game, it still gets.
+    child = subprocess.Popen(argv, close_fds=False)
+except OSError as exc:
+    say("cannot run %s: %s" % (argv[0], reason(exc)))
+else:
+    def forward(signum, _frame):
+        try:
+            child.send_signal(signum)
+        except OSError:
+            pass
+
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, forward)
+    status = child.wait()
+
+try:
+    sock.settimeout(RESTORE_TIMEOUT)
+    sock.sendall(b"stop\n")
+    reply = readline(sock)
+except OSError as exc:
+    reply = "no %s" % reason(exc)
+if reply != "restored":
+    say("the broker did not confirm the restore (%s)" % (reply or "no answer"))
+sock.close()
+
+if status < 0:
+    signal.signal(-status, signal.SIG_DFL)
+    os.kill(os.getpid(), -status)
+    status = 128 - status
+raise SystemExit(status)
+CLIENT
+
+broker_ping() { python3 -I -c "$BROKER_CLIENT" "$BROKER_SOCK" ping 2>/dev/null; }
+
+# Every file in the state directory can be planted by the sandboxed app, which
+# now matters: the host side no longer runs on the sandbox's say-so. A path
+# planted as a symlink must not redirect a write, so writes go to a fresh
+# mktemp and are renamed over the name, which replaces a link rather than
+# following it. Reads take regular files only, so a planted FIFO cannot hang
+# the reader.
+# shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
+write_file() {  # write_file PATH  < contents
+    host sh -c 'umask 077
+        t=$(mktemp "$1.XXXXXX") || exit 1
+        if cat > "$t" && mv -fT "$t" "$1"; then exit 0; fi
+        rm -f "$t"; exit 1' sh "$1"
+}
+# shellcheck disable=SC2016
+read_file() { host sh -c 'test -f "$1" && exec cat -- "$1"' sh "$1"; }
+
+# Opened read-only, which flock is content with, so a lock planted as a symlink
+# can neither be created through nor written. Replaced only when it is not a
+# plain file: swapping a live lock's inode would let two runs both hold one.
+# A missing one is created by hard link, which fails rather than replace, so
+# two first-ever launches racing here still end up on one inode.
+open_lock() {
+    local t
+    if [[ -L "$LOCK_FILE" || ( -e "$LOCK_FILE" && ! -f "$LOCK_FILE" ) ]]; then
+        t=$(mktemp "$LOCK_FILE.XXXXXX") && mv -fT "$t" "$LOCK_FILE"
+    elif [[ ! -e "$LOCK_FILE" ]]; then
+        t=$(mktemp "$LOCK_FILE.XXXXXX") && { ln "$t" "$LOCK_FILE" 2>/dev/null; rm -f "$t"; }
+    fi
+    exec 9<"$LOCK_FILE"
+}
 
 # Host-side $HOME, deliberately unexpanded here: granted directories mount at
 # the same absolute path inside the sandbox, so one value serves both sides.
@@ -432,6 +694,7 @@ MON_CONNS=(); MON_SCALE=(); MON_PRIM=(); MON_X=(); MON_Y=(); MON_TRANSFORM=()
 # and run against synthetic replies. Keep the markers on their own lines.
 display_config() {
     host python3 - "$@" <<'PY'
+import os
 import sys
 
 import gi
@@ -707,12 +970,20 @@ def watch(proxy, scale, run_file, run_id):
     loop = GLib.MainLoop()
     pending = failures = 0
 
+    # The sandbox can write the run file's directory: a FIFO there must not
+    # hang this, and a symlink must not be followed. Either reads as "not
+    # ours", which stands the keeper down.
     def owned():
         try:
-            with open(run_file) as handle:
-                return handle.read().strip() == run_id
+            fd = os.open(run_file, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         except OSError:
             return False
+        try:
+            return os.read(fd, 256).decode("ascii", "replace").strip() == run_id
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
 
     def settled():
         nonlocal pending, failures
@@ -858,12 +1129,10 @@ apply_records() {
 # Written to a sibling and renamed, so a reader sees either the whole old
 # state or the whole new one. A truncated state file fails every restore
 # layer identically and strands the desktop at 1x.
-# shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
 state_write() {
     local text_scale="$1" cursor_size="$2" run="$3" i
     host mkdir -p "$STATE_DIR" 2>/dev/null
-    printf '%s\n' "$run" \
-        | host sh -c 'umask 077; cat > "$1"' sh "$RUN_FILE" || return 1
+    printf '%s\n' "$run" | write_file "$RUN_FILE" || return 1
     {
         printf 'version=2\ntext_scale=%s\ncursor_size=%s\n' \
             "$text_scale" "$cursor_size"
@@ -872,14 +1141,13 @@ state_write() {
                 "${MON_CONNS[i]}" "${MON_SCALE[i]}" "${MON_PRIM[i]}" \
                 "${MON_X[i]}" "${MON_Y[i]}" "${MON_TRANSFORM[i]}"
         done
-    } | host sh -c 'umask 077; cat > "$1.new" && mv -f "$1.new" "$1"' \
-             sh "$STATE_FILE"
+    } | write_file "$STATE_FILE"
 }
 
-state_read()   { host cat "$STATE_FILE" 2>/dev/null; }
-state_exists() { host test -r "$STATE_FILE"; }
+state_read()   { read_file "$STATE_FILE" 2>/dev/null; }
+state_exists() { host test -f "$STATE_FILE" -a -r "$STATE_FILE"; }
 state_clear()  { host rm -f "$STATE_FILE" "$RUN_FILE"; }
-run_owner()    { host cat "$RUN_FILE" 2>/dev/null; }
+run_owner()    { read_file "$RUN_FILE" 2>/dev/null; }
 run_clear()    { host rm -f "$RUN_FILE"; }
 
 # Strict key=value parse — deliberately NOT `source`. The state directory is
@@ -1093,7 +1361,7 @@ apply_entry() {  # apply_entry SOURCE   — the entry last parsed
 # line. One parser used by the launch path, --status, --doctor and --set-game.
 games_each() {  # games_each CALLBACK
     local cb="$1" blob line n=0 appid entry
-    blob=$(host cat "$GAMES_FILE" 2>/dev/null) || return 0
+    blob=$(read_file "$GAMES_FILE" 2>/dev/null) || return 0
     [[ -n "$blob" ]] || return 0
     while IFS= read -r line; do
         n=$((n + 1))
@@ -1175,7 +1443,6 @@ lastrun_file() {  # lastrun_file [APPID]
     printf '%s%s' "$LASTRUN_PREFIX" "${1:-cmdline}"
 }
 
-# shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
 lastrun_write() {  # lastrun_write SOURCE
     local src="$1" file i
     file=$(lastrun_file "${SteamAppId:-}")
@@ -1185,7 +1452,7 @@ lastrun_write() {  # lastrun_write SOURCE
         for ((i = 0; i < ${#ENV_KEYS[@]}; i++)); do
             printf 'env=%s=%s\n' "${ENV_KEYS[i]}" "${ENV_VALS[i]}"
         done
-    } | host sh -c 'umask 077; cat > "$1.new" && mv -f "$1.new" "$1"' sh "$file"
+    } | write_file "$file"
 }
 
 # Assigns lr_timestamp/lr_source/lr_env into the caller's locals. A known key
@@ -1193,7 +1460,7 @@ lastrun_write() {  # lastrun_write SOURCE
 # from this record.
 lastrun_parse() {  # lastrun_parse APPID-OR-EMPTY
     local blob line key value
-    blob=$(host cat "$(lastrun_file "$1")" 2>/dev/null) || return 1
+    blob=$(read_file "$(lastrun_file "$1")" 2>/dev/null) || return 1
     [[ -n "$blob" ]] || return 1
     lr_timestamp=""; lr_source=""; lr_env=()
     while IFS= read -r line; do
@@ -1258,8 +1525,60 @@ game_name() {  # game_name APPID  ->  name on stdout, or 1
 }
 
 # ---------------------------------------------------------------------------
+# The broker's units. --install-unit writes them with this copy's path; the
+# release ships the same text with /usr/bin/gamescale, for an OS image to put
+# in /usr/lib/systemd/user. test/broker_test.sh holds the two equal.
+#
+# Accept=yes starts one gamescale-broker@ instance per connection, with the
+# connection as its stdin and stdout, so each game gets a broker of its own
+# that ends with it. The socket sits in the state directory because a
+# launcher granted that directory can already reach it: no new permission.
+# ---------------------------------------------------------------------------
+
+broker_unit() {  # broker_unit NAME EXEC_PATH
+    case "$1" in
+        gamescale-broker.socket) printf '%s\n' \
+            '[Unit]' \
+            'Description=gamescale broker for sandboxed launchers' \
+            'Documentation=https://github.com/arclight-digital/gamescale' \
+            '' \
+            '[Socket]' \
+            'ListenStream=%h/.local/state/gamescale/broker.sock' \
+            'SocketMode=0600' \
+            'DirectoryMode=0700' \
+            'RemoveOnStop=yes' \
+            'Accept=yes' \
+            'MaxConnections=8' \
+            '' \
+            '[Install]' \
+            'WantedBy=sockets.target' ;;
+        gamescale-broker@.service) printf '%s\n' \
+            '[Unit]' \
+            'Description=gamescale broker for one sandboxed game' \
+            'Documentation=https://github.com/arclight-digital/gamescale' \
+            'CollectMode=inactive-or-failed' \
+            '' \
+            '[Service]' \
+            "ExecStart=$2 --broker" \
+            'StandardInput=socket' \
+            'StandardOutput=socket' \
+            'StandardError=journal' \
+            'NoNewPrivileges=yes' ;;
+        *) return 1 ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
 # Modes that don't need the full dependency set
 # ---------------------------------------------------------------------------
+
+# Restoring and installing act on the session, which the broker deliberately
+# offers no way to do.
+if [[ $VIA_BROKER == 1 && ( "$MODE" == "restore" || "$MODE" == "install" ) ]]; then
+    warn "$([[ $MODE == install ]] && echo --install-unit || echo --restore) runs on the host;"
+    warn "open a terminal outside the sandbox and run it there"
+    exit 1
+fi
 
 if [[ "$MODE" == "install" ]]; then
     unit_dir="${HOST_HOME}/.config/systemd/user"
@@ -1279,9 +1598,15 @@ if [[ "$MODE" == "install" ]]; then
         '[Install]' \
         'WantedBy=graphical-session.target' \
         | host sh -c 'cat > "$1"' sh "$unit_dir/gamescale-reconcile.service"
+    for unit in gamescale-broker.socket gamescale-broker@.service; do
+        # shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
+        broker_unit "$unit" "$HOST_SELF" | host sh -c 'cat > "$1"' sh "$unit_dir/$unit"
+    done
     host systemctl --user daemon-reload
     host systemctl --user enable gamescale-reconcile.service
-    echo "installed and enabled gamescale-reconcile.service"
+    # --now: a launcher started before the next login can use it already.
+    host systemctl --user enable --now gamescale-broker.socket
+    echo "installed and enabled gamescale-reconcile.service and gamescale-broker.socket"
     exit 0
 fi
 
@@ -1310,7 +1635,7 @@ if [[ "$MODE" == "setgame" ]]; then
     fi
 
     host mkdir -p "$STATE_DIR" 2>/dev/null
-    OLD=$(host cat "$GAMES_FILE" 2>/dev/null)
+    OLD=$(read_file "$GAMES_FILE" 2>/dev/null)
     NEW=""; REPLACED=0
     while IFS= read -r line; do
         bare="${line%%[[:space:]]#*}"
@@ -1337,9 +1662,7 @@ if [[ "$MODE" == "setgame" ]]; then
     # `while read <<<""` yields one empty line for an empty file; drop the
     # leading blank rather than growing one on every write.
     [[ -z "$OLD" ]] && NEW="${NEW#$'\n'}"
-    # shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
-    if ! printf '%s' "$NEW" | host sh -c \
-            'umask 077; cat > "$1.new" && mv -f "$1.new" "$1"' sh "$GAMES_FILE"; then
+    if ! printf '%s' "$NEW" | write_file "$GAMES_FILE"; then
         warn "could not write $GAMES_FILE"
         exit 1
     fi
@@ -1371,7 +1694,7 @@ fi
 if [[ "$MODE" == "watchdog" ]]; then
     WATCH_RUN="${1:-}"
     log "watchdog for run ${WATCH_RUN:-unknown} waiting on $LOCK_FILE"
-    exec 9>>"$LOCK_FILE" || exit 1
+    open_lock || exit 1
     if ! flock -w "$WATCHDOG_TIMEOUT" -x 9; then
         # The game outlived the ceiling — it is STILL RUNNING. Restoring here
         # would yank the desktop back under it and clear the state the real
@@ -1405,14 +1728,24 @@ fi
 # python3 talks to mutter over D-Bus; gsettings carries the font/cursor
 # compensation. gdctl is deliberately NOT required: it only arrived in Mutter
 # 48, while the D-Bus interface it wraps is years older.
+#
+# Through the broker these are the broker's to check: host() runs things in the
+# sandbox there, and the sandbox's own gsettings and python3 would answer for
+# a session they cannot touch.
 MISSING=()
-for cmd in gsettings python3; do
-    have_host "$cmd" || MISSING+=("$cmd")
-done
-
 CAN_WATCH=1
-have_host systemd-run || CAN_WATCH=0
-command -v flock >/dev/null 2>&1 || CAN_WATCH=0
+if [[ $VIA_BROKER == 0 ]]; then
+    for cmd in gsettings python3; do
+        have_host "$cmd" || MISSING+=("$cmd")
+    done
+    have_host systemd-run || CAN_WATCH=0
+    command -v flock >/dev/null 2>&1 || CAN_WATCH=0
+fi
+
+BROKER_ANSWER=""
+if [[ $VIA_BROKER == 1 && "$MODE" != "run" ]]; then
+    BROKER_ANSWER=$(broker_ping) || BROKER_ANSWER="${BROKER_ANSWER:-unreachable}"
+fi
 
 if [[ "$MODE" == "doctor" ]]; then
     DOCTOR_BAD=0
@@ -1424,22 +1757,45 @@ if [[ "$MODE" == "doctor" ]]; then
     huh()  { printf '  \033[33m!\033[0m %s\n' "$1"; }
     echo "gamescale $VERSION doctor"
     echo
-    if [[ $IN_FLATPAK == 1 ]]; then
+    if [[ $VIA_BROKER == 1 ]]; then
+        ok "running sandboxed, reaching the host through the gamescale broker"
+    elif [[ $IN_FLATPAK == 1 ]]; then
         ok "running sandboxed (flatpak-spawn present)"
+        huh "no gamescale broker at $BROKER_SOCK; using flatpak-spawn,"
+        more "which needs --talk-name=org.freedesktop.Flatpak: the launcher can run"
+        more "anything on the host. gamescale --install-unit on the host adds the broker"
     else
         ok "running on the host"
     fi
-    if [[ ${#MISSING[@]} -eq 0 ]]; then
-        ok "gsettings + python3 reachable"
+    if [[ $VIA_BROKER == 1 ]]; then
+        if [[ "$BROKER_ANSWER" == "pong $VERSION" ]]; then
+            ok "broker answers (gamescale ${BROKER_ANSWER#pong })"
+        elif [[ "$BROKER_ANSWER" == "pong "* ]]; then
+            # Not a failure: the protocol is versioned, and an OS image's broker
+            # and a home copy on the sandbox PATH can differ for a while.
+            huh "broker runs gamescale ${BROKER_ANSWER#pong }, this is $VERSION"
+        elif ! command -v python3 >/dev/null 2>&1; then
+            bad "no python3 in this sandbox to reach the broker with"
+        else
+            bad "broker not answering at $BROKER_SOCK ($BROKER_ANSWER)"
+            more "on the host: systemctl --user restart gamescale-broker.socket"
+        fi
     else
-        bad "unreachable: ${MISSING[*]}  →  needs --talk-name=org.freedesktop.Flatpak"
-    fi
-    # A python3 without PyGObject passes `command -v` and then fails at the
-    # first import, so check the import rather than the interpreter.
-    if host python3 -c 'import gi; gi.require_version("Gio", "2.0")' 2>/dev/null; then
-        ok "PyGObject present (reads mutter's display state)"
-    else
-        bad "python3 cannot import gi  →  install python3-gobject-base"
+        if [[ ${#MISSING[@]} -eq 0 ]]; then
+            ok "gsettings + python3 reachable"
+        elif [[ $IN_FLATPAK == 1 ]]; then
+            bad "unreachable: ${MISSING[*]}  →  needs the gamescale broker on the host"
+            more "(gamescale --install-unit), or --talk-name=org.freedesktop.Flatpak"
+        else
+            bad "missing: ${MISSING[*]}"
+        fi
+        # A python3 without PyGObject passes `command -v` and then fails at the
+        # first import, so check the import rather than the interpreter.
+        if host python3 -c 'import gi; gi.require_version("Gio", "2.0")' 2>/dev/null; then
+            ok "PyGObject present (reads mutter's display state)"
+        else
+            bad "python3 cannot import gi  →  install python3-gobject-base"
+        fi
     fi
     host mkdir -p "$STATE_DIR" 2>/dev/null
     # shellcheck disable=SC2016  # "$1" expands in the host-side sh, not here
@@ -1448,17 +1804,34 @@ if [[ "$MODE" == "doctor" ]]; then
     else
         bad "state dir NOT writable: $STATE_DIR  →  needs --filesystem=...:create"
     fi
-    if [[ $IN_FLATPAK == 1 ]]; then
+    if [[ $IN_FLATPAK == 1 && $VIA_BROKER == 0 ]]; then
         if [[ -w "$STATE_DIR" ]]; then
             ok "state dir writable from the sandbox too"
         else
             bad "state dir not writable from the sandbox (watchdog lock needs this)"
         fi
     fi
-    if [[ $CAN_WATCH == 1 ]]; then
+    if [[ $VIA_BROKER == 1 ]]; then
+        :  # the broker starts it, on the host
+    elif [[ $CAN_WATCH == 1 ]]; then
         ok "watchdog available (systemd-run + flock)"
     else
         bad "watchdog unavailable — trap-only, less resilient"
+    fi
+    # On the host: is there a broker for the launchers to use? Never a failure,
+    # since a host-only setup does not need one.
+    if [[ $IN_FLATPAK == 0 ]]; then
+        if [[ ! -S "$BROKER_SOCK" ]]; then
+            huh "no broker for Flatpak launchers (gamescale --install-unit adds it)"
+        elif answer=$(broker_ping) && [[ "$answer" == "pong $VERSION" ]]; then
+            ok "broker listening for Flatpak launchers"
+        elif [[ "$answer" == "pong "* ]]; then
+            huh "the broker runs gamescale ${answer#pong }, this is $VERSION"
+            more "its unit points at another copy: systemctl --user cat gamescale-broker@.service"
+        else
+            bad "broker socket present but not answering ($answer)"
+            more "systemctl --user restart gamescale-broker.socket"
+        fi
     fi
     # Bare-name invocation rides on an --env=PATH override, which REPLACES the
     # sandbox PATH — a Steam update adding a directory would be dropped.
@@ -1479,7 +1852,10 @@ if [[ "$MODE" == "doctor" ]]; then
             esac
         done
     fi
-    if detect; then
+    if [[ $VIA_BROKER == 1 ]]; then
+        huh "the display, mutter and the extension are checked on the host:"
+        more "run gamescale --doctor in a terminal outside the sandbox"
+    elif detect; then
         for ((i = 0; i < ${#MON_CONNS[@]}; i++)); do
             ok "detected ${MON_CONNS[i]} @ ${MON_SCALE[i]}$([[ ${MON_PRIM[i]} == yes ]] && echo ' (primary)')"
         done
@@ -1555,7 +1931,9 @@ if [[ "$MODE" == "doctor" ]]; then
     # status gates the installer. These are the two states install.sh warns
     # about once and can never mention again.
     SYS_EXT="$SYS_EXT_ROOT/$EXT_UUID"
-    if host test -d "$EXT_ROOT/$EXT_UUID" || host test -d "$SYS_EXT"; then
+    if [[ $VIA_BROKER == 1 ]]; then
+        :  # the shell's extensions are not visible from the sandbox
+    elif host test -d "$EXT_ROOT/$EXT_UUID" || host test -d "$SYS_EXT"; then
         # "The list says no" and "there was no list" are different facts: the
         # schema is absent wherever gnome-shell is, and reading that as
         # not-enabled would print a fix-it command that fixes nothing.
@@ -1572,11 +1950,11 @@ if [[ "$MODE" == "doctor" ]]; then
         huh "no indicator extension (optional; install.sh from a checkout adds it)"
     fi
     # An OS image's copy keeps getting fixes; a home install silently wins over it.
-    if host test -d "$EXT_ROOT/$EXT_UUID" && host test -d "$SYS_EXT"; then
+    if [[ $VIA_BROKER == 0 ]] && host test -d "$EXT_ROOT/$EXT_UUID" && host test -d "$SYS_EXT"; then
         huh "a home install is overriding the one your system provides"
         more "install.sh --uninstall removes it and goes back to the system copy"
     fi
-    if host test -d "$EXT_ROOT/$EXT_UUID_V1"; then
+    if [[ $VIA_BROKER == 0 ]] && host test -d "$EXT_ROOT/$EXT_UUID_V1"; then
         huh "the v1 extension is still installed and will not be updated"
         more "it draws a second indicator against the same state file"
         more "re-run install.sh from a checkout to replace it, or remove it with:"
@@ -1621,8 +1999,29 @@ if [[ "$MODE" == "run" && $NO_SCALE == 1 ]]; then
     exec "$@"
 fi
 
+# The sandbox's half of a broker run: everything above (flags, games.conf, the
+# exports, the last-run record) happened here, and everything below happens in
+# the broker, which detects and records the display itself. The client takes
+# no lock: the broker holds it, which is what the extension's stale probe and
+# the watchdog both key on.
+if [[ "$MODE" == "run" && $VIA_BROKER == 1 ]]; then
+    if ! is_number "$GAME_SCALE" || [[ $GAME_SCALE =~ ^0+(\.0+)?$ ]]; then
+        give_up "scale must be a positive number, not '$GAME_SCALE'" "$@"
+    fi
+    command -v python3 >/dev/null 2>&1 \
+        || give_up "no python3 in this sandbox to reach the gamescale broker with" "$@"
+    REQUEST="gamescale/1 start scale=$GAME_SCALE font=$((1 - NO_FONT)) keep=$((1 - NO_KEEP)) watch=$((1 - NO_WATCH))"
+    if is_integer "${SteamAppId:-}" && [[ ${#SteamAppId} -le 12 ]]; then
+        REQUEST+=" app=$SteamAppId"
+    fi
+    exec python3 -I -c "$BROKER_CLIENT" "$BROKER_SOCK" start "$REQUEST" "$@"
+fi
+
 if [[ ${#MISSING[@]} -gt 0 && "$MODE" != "status" ]]; then
-    give_up "cannot reach ${MISSING[*]} on the host (--talk-name=org.freedesktop.Flatpak?)" "$@"
+    if [[ $IN_FLATPAK == 1 ]]; then
+        give_up "cannot reach ${MISSING[*]} on the host: no gamescale broker, and flatpak-spawn is not allowed (--talk-name=org.freedesktop.Flatpak)" "$@"
+    fi
+    give_up "cannot find ${MISSING[*]}" "$@"
 fi
 
 if [[ "$MODE" == "status" ]]; then
@@ -1633,25 +2032,35 @@ if [[ "$MODE" == "status" ]]; then
     fi
     echo "version:      $VERSION"
     echo "sandboxed:    $([[ $IN_FLATPAK == 1 ]] && echo yes || echo no)"
-    if [[ ${#MISSING[@]} -gt 0 ]]; then
+    if [[ $VIA_BROKER == 1 ]]; then
+        if [[ "$BROKER_ANSWER" == "pong "* ]]; then
+            echo "host access:  broker (gamescale ${BROKER_ANSWER#pong })"
+        else
+            echo "host access:  broker NOT ANSWERING ($BROKER_ANSWER)"
+            STATUS_RC=1
+        fi
+        echo "state dir:    $STATE_DIR"
+        echo "display:      checked on the host (gamescale --status outside the sandbox)"
+    elif [[ ${#MISSING[@]} -gt 0 ]]; then
         echo "host access:  MISSING ${MISSING[*]}"
         exit 1
-    fi
-    echo "host access:  ok"
-    echo "watchdog:     $([[ $CAN_WATCH == 1 ]] && echo available || echo UNAVAILABLE)"
-    echo "state dir:    $STATE_DIR"
-    if detect; then
-        for ((i = 0; i < ${#MON_CONNS[@]}; i++)); do
-            printf 'monitor:      %-12s scale %-20s %s%s\n' \
-                "${MON_CONNS[i]}" "${MON_SCALE[i]}" \
-                "at (${MON_X[i]},${MON_Y[i]})" \
-                "$([[ ${MON_PRIM[i]} == yes ]] && echo ' primary')"
-        done
     else
-        echo "monitor:      DETECTION FAILED"; STATUS_RC=1
+        echo "host access:  ok"
+        echo "watchdog:     $([[ $CAN_WATCH == 1 ]] && echo available || echo UNAVAILABLE)"
+        echo "state dir:    $STATE_DIR"
+        if detect; then
+            for ((i = 0; i < ${#MON_CONNS[@]}; i++)); do
+                printf 'monitor:      %-12s scale %-20s %s%s\n' \
+                    "${MON_CONNS[i]}" "${MON_SCALE[i]}" \
+                    "at (${MON_X[i]},${MON_Y[i]})" \
+                    "$([[ ${MON_PRIM[i]} == yes ]] && echo ' primary')"
+            done
+        else
+            echo "monitor:      DETECTION FAILED"; STATUS_RC=1
+        fi
+        echo "text scaling: $(get_setting text-scaling-factor)"
+        echo "cursor size:  $(get_setting cursor-size)"
     fi
-    echo "text scaling: $(get_setting text-scaling-factor)"
-    echo "cursor size:  $(get_setting cursor-size)"
     state_exists && echo "stale state:  yes — run --restore"
 
     if host test -r "$GAMES_FILE"; then
@@ -1706,6 +2115,18 @@ if ! is_number "$GAME_SCALE" || [[ $GAME_SCALE =~ ^0+(\.0+)?$ ]]; then
     give_up "scale must be a positive number, not '$GAME_SCALE'" "$@"
 fi
 
+# From here on the broker runs the same steps on the host that a run on the
+# host does. Where a run hands off to the game, the broker answers instead, and
+# the sandbox launches it.
+hand_off() {  # hand_off REPLY ARGV...  — the game runs unscaled, or unchanged
+    local answer="$1"; shift
+    if [[ "$MODE" == "broker" ]]; then
+        reply "$answer"
+        exit 0
+    fi
+    exec "$@"
+}
+
 # Identifies this run in the run file and the watchdog's unit name, so a
 # watchdog left over from the previous game cannot act on this run's state.
 # $$ alone repeats: the sandbox's PID namespace restarts low.
@@ -1719,7 +2140,7 @@ RUN_ID="$$-${RANDOM}${RANDOM}"
 HAVE_LOCK=0
 host mkdir -p "$STATE_DIR" 2>/dev/null
 if command -v flock >/dev/null 2>&1; then
-    if exec 9>>"$LOCK_FILE" && flock -w 5 -x 9; then
+    if open_lock && flock -w 5 -x 9; then
         HAVE_LOCK=1
     else
         give_up "another gamescale holds $LOCK_FILE; launching unmodified rather than taking its display out from under it" "$@"
@@ -1750,7 +2171,7 @@ done
 if [[ $ALREADY == 1 ]]; then
     log "every monitor already at $GAME_SCALE, nothing to do"
     [[ $HAVE_LOCK == 1 ]] && exec 9>&-
-    exec "$@"
+    hand_off "ok unchanged" "$@"
 fi
 
 PRIMARY=$(primary_index)
@@ -1766,7 +2187,7 @@ fi
 
 # Layer 2. The lock is already held, so there is no window in which the
 # watchdog could acquire it and restore immediately.
-if [[ "${GAMESCALE_NO_WATCH:-0}" != "1" && $CAN_WATCH == 1 && $HAVE_LOCK == 1 ]]; then
+if [[ $NO_WATCH == 0 && $CAN_WATCH == 1 && $HAVE_LOCK == 1 ]]; then
     if host systemd-run --user --collect --quiet \
             --unit="gamescale-watchdog-$RUN_ID" \
             "$HOST_SELF" --watchdog "$RUN_ID"; then
@@ -1776,10 +2197,12 @@ if [[ "${GAMESCALE_NO_WATCH:-0}" != "1" && $CAN_WATCH == 1 && $HAVE_LOCK == 1 ]]
     fi
 fi
 
-# Layer 1.
+# Layer 1. In the broker a TERM (the session ending) must not fall back into
+# waiting on the connection once the display is back.
 cleanup() {
     trap - EXIT INT TERM
     restore_now
+    [[ "$MODE" == "broker" ]] && exit 0
 }
 trap cleanup EXIT INT TERM
 
@@ -1787,14 +2210,15 @@ records "$GAME_SCALE"
 apply_records --pack; APPLY_RC=$?
 if [[ $APPLY_RC -ne 0 ]]; then
     if [[ $APPLY_RC == 2 ]]; then
-        warn "mutter rejected the ${GAME_SCALE}x layout for ${#MON_CONNS[@]} monitor(s);"
-        warn "launching unmodified rather than risking your display arrangement"
+        why="mutter rejected the ${GAME_SCALE}x layout for ${#MON_CONNS[@]} monitor(s); launching unmodified rather than risking your display arrangement"
     else
-        warn "could not apply the ${GAME_SCALE}x layout"
+        why="could not apply the ${GAME_SCALE}x layout; launching unmodified"
     fi
+    warn "$why"
+    trap - EXIT INT TERM
     state_clear
     [[ $HAVE_LOCK == 1 ]] && exec 9>&-
-    exec "$@"
+    hand_off "no $why" "$@"
 fi
 
 # Poor man's fractional scaling: the desktop just lost the primary monitor's
@@ -1818,13 +2242,36 @@ fi
 #
 # 9>&- because the watchdog waits on that descriptor: a keeper holding a copy
 # of it keeps the lock alive after the game is gone, and the layer that covers
-# a SIGKILL would never wake. It stops when restore clears the run file.
-if [[ "${GAMESCALE_NO_KEEP:-0}" != "1" ]]; then
-    display_config watch "$GAME_SCALE" "$RUN_FILE" "$RUN_ID" 9>&- &
+# a SIGKILL would never wake. It stops when restore clears the run file. The
+# broker's connection is closed to it too; it has nothing to say there.
+if [[ $NO_KEEP == 0 ]]; then
+    if [[ "$MODE" == "broker" ]]; then
+        display_config watch "$GAME_SCALE" "$RUN_FILE" "$RUN_ID" 9>&- 3<&- 4>&- &
+    else
+        display_config watch "$GAME_SCALE" "$RUN_FILE" "$RUN_ID" 9>&- &
+    fi
     log "keeper started"
 fi
 
 # Let mutter settle before the game enumerates outputs.
 sleep 1
+
+if [[ "$MODE" == "broker" ]]; then
+    reply "ok scaled"
+    # The game's lifetime is the connection's. The client says stop when the
+    # game exits; EOF means it went away without saying, however that
+    # happened. Anything else on the line is ignored, a bounded chunk at a time.
+    while IFS= read -r -n 64 -u 3 line; do
+        [[ "$line" == "stop" ]] && break
+    done
+    trap - EXIT INT TERM
+    # Gone already is restored: a --restore by hand, or the login unit.
+    if ! state_exists || restore_now; then
+        reply "restored"
+    else
+        reply "no restore failed; the state is kept, and gamescale --restore on the host retries it"
+    fi
+    exit 0
+fi
 
 "$@"

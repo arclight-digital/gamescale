@@ -365,12 +365,23 @@ export default class GamescaleExtension extends Extension {
     // State present with nobody holding the lock means the run (and its
     // watchdog) died without restoring — the recovery case, worth looking
     // different. flock taking the lock is the probe: success = free = stale.
+    //
+    // flock creates the file it is given, following a symlink to do it, and a
+    // sandboxed launcher can write this directory. Only a plain file is probed.
     _checkStale() {
+        const lock = this._stateDir.get_child('lock');
+        try {
+            const type = lock.query_file_type(
+                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            if (type !== Gio.FileType.REGULAR)
+                return;
+        } catch {
+            return;
+        }
         let proc;
         try {
             proc = Gio.Subprocess.new(
-                ['flock', '-n', this._stateDir.get_child('lock').get_path(),
-                    'true'],
+                ['flock', '-n', lock.get_path(), 'true'],
                 SILENCE);
         } catch {
             return; // no flock — can't tell, keep showing plain active

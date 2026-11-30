@@ -1,0 +1,14 @@
+[Unit]
+Description=gamescale broker for sandboxed launchers
+Documentation=https://github.com/arclight-digital/gamescale
+
+[Socket]
+ListenStream=%h/.local/state/gamescale/broker.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

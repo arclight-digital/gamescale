@@ -368,7 +368,18 @@ mkdir -p "$FAKEHOME/.local/state/gamescale"
 printf 'version=2\nmonitor=eDP-1;1.5;yes;0;0;normal\n' > "$FAKEHOME/.local/state/gamescale/state"
 : > "$WORK/restore.log"
 INSTALLED=""
+UNITS="$FAKEHOME/.config/systemd/user"
+mkdir -p "$UNITS"
+for unit in gamescale-reconcile.service gamescale-broker.socket gamescale-broker@.service; do
+    : > "$UNITS/$unit"
+done
 out=$(install_sh --uninstall)
+left=$(cd "$UNITS" && ls gamescale-* 2>/dev/null)
+if [[ -z "$left" ]]; then
+    ok "uninstall removes the reconcile unit and the broker's units"
+else
+    bad "uninstall left units behind: $left"
+fi
 if grep -q -- '--restore' "$WORK/restore.log"; then
     ok "uninstall restores a stale display first"
 else

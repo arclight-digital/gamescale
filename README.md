@@ -9,7 +9,7 @@ launchers.
 
 > Built with [Claude](https://claude.ai). This changes your display
 > configuration — read the script before you run it. CI runs shellcheck and
-> eight test suites on every push.
+> nine test suites on every push.
 
 ## Why
 
@@ -62,10 +62,19 @@ extension at all, so it leaves the old one alone and tells you it is stale.
 | `GAMESCALE_BINDIR` | install location (default `~/.local/bin`) |
 | `GAMESCALE_NO_FLATPAK` / `NO_UNIT` / `NO_EXTENSION` / `NO_VERIFY` | `1` to skip that part |
 
-The launcher grant includes `--talk-name=org.freedesktop.Flatpak`, which lets
-the app run commands on the host — it effectively ends that launcher's sandbox
-isolation. That is the price of reaching mutter from inside Flatpak; if you
-don't want it, skip the grant and games launch unmodified.
+Inside a Flatpak, gamescale reaches your session through a small broker on
+the host: `gamescale-broker.socket`, a user unit listening in
+`~/.local/state/gamescale`, which the launcher is already granted. The sandbox
+sends one fixed request (a scale and three switches, never a command) and
+holds the connection while the game runs. The broker puts the desktop back
+when the game exits, or the moment the connection drops, however the sandbox
+went away. `gamescale --install-unit` sets it up, and the installer runs that
+for you.
+
+The launcher grant still includes `--talk-name=org.freedesktop.Flatpak`, the
+older route, which lets the app run any command on the host and so
+effectively ends that launcher's sandbox isolation. gamescale uses the broker
+whenever it is there. Without either one, games launch unmodified.
 
 ## Use
 
@@ -142,5 +151,7 @@ gamescale --restore
 
 - GNOME on Wayland with fractional scaling on — tested on 50.3, expected to
   work on 48/49, `--doctor` will tell you
-- `python3` with PyGObject (talks to mutter over D-Bus)
+- `python3` with PyGObject (talks to mutter over D-Bus), and `python3` inside
+  the launcher's sandbox to reach the broker (the Freedesktop and GNOME
+  runtimes ship it)
 - `flock` and `systemd-run` for the watchdog — optional, degrades to trap-only

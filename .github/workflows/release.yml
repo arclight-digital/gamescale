@@ -60,6 +60,7 @@ jobs:
           ./test/state_test.sh
           ./test/watchdog_test.sh
           ./test/sandbox_test.sh
+          ./test/broker_test.sh
           ./test/env_test.sh
           ./test/install_test.sh
           ./test/extension_test.sh

@@ -652,10 +652,14 @@ fi
 # on, so the property is asserted through its two observable consequences: a
 # write that fails leaves the previous file whole, and no temporary file is
 # ever left behind for the next reader to trip over.
+#
+# A read-only directory is the failure: the temporary file is a fresh mktemp,
+# never a fixed name that could be planted in the way, so there is no name to
+# block. (A planted symlink at a fixed name was the reason it changed.)
 before=$(cat "$GAMES")
-mkdir -p "$GAMES.new"
+chmod 500 "$GSDIR"
 gs --set-game 4242 wnm
-rmdir "$GAMES.new" 2>/dev/null
+chmod 700 "$GSDIR"
 if [[ "$(cat "$GAMES")" == "$before" ]]; then
     ok "a failed write leaves the previous file intact"
 else
@@ -663,7 +667,7 @@ else
 fi
 said "could not write" "a failed write reports itself"
 gs --set-game 4242 wnm
-if [[ -e "$GAMES.new" ]]; then
+if compgen -G "$GAMES.*" >/dev/null; then
     bad "the write-and-rename temp file was left behind"
 else
     ok "no temp file left behind"
