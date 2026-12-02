@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh
 #
-# or, from a checkout, after `cargo build --release`:
+# or, from a checkout, after a static build (see README):
 #
 #   ./install.sh
 #
@@ -397,8 +397,12 @@ if running_from_file; then
     self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || self_dir=""
 fi
 if [ -n "$self_dir" ] && [ -r "$self_dir/Cargo.toml" ]; then
-    SRC="$self_dir/target/release/gamescale"
-    [ -r "$SRC" ] || die "no build in this checkout — run: cargo build --release"
+    # The static build: the launchers run this same file inside their own
+    # runtimes, whose glibc is not the host's.
+    triple="$(uname -m)-unknown-linux-gnu"
+    SRC="$self_dir/target/$triple/release/gamescale"
+    [ -r "$SRC" ] || die "no static build in this checkout — run:
+   RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --target $triple"
     say "installing from checkout: $SRC"
 else
     # One build per architecture, named for it.
@@ -406,7 +410,8 @@ else
     case "$arch" in
         x86_64) ASSET="gamescale-x86_64" ;;
         *) die "releases are built for x86_64, not $arch. Build from a checkout:
-   cargo build --release && ./install.sh" ;;
+   RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --target $arch-unknown-linux-gnu
+   ./install.sh" ;;
     esac
     ref="${GAMESCALE_REF:-}"
     if [ -n "$ref" ]; then

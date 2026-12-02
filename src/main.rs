@@ -66,7 +66,13 @@ pub fn exec_game(argv: &[String]) -> ! {
     if argv.is_empty() {
         std::process::exit(1);
     }
-    let e = Command::new(&argv[0]).args(&argv[1..]).exec();
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    // SAFETY: only sigaction between fork and exec.
+    unsafe {
+        cmd.pre_exec(signals::restore_inherited);
+    }
+    let e = cmd.exec();
     warn(format!("cannot run {}: {}", argv[0], strerror(&e)));
     std::process::exit(if e.kind() == std::io::ErrorKind::NotFound {
         127
@@ -199,6 +205,18 @@ fn main() {
         .map(|a: OsString| a.to_string_lossy().into_owned())
         .collect();
     let mut rest: &[String] = &args;
+
+    // The reporting modes write to stdout for people and pipes, and end
+    // quietly when the reader goes away (`--status | head`), as any command
+    // line tool does. The rest keep SIGPIPE ignored: the broker must outlive a
+    // sandbox that hangs up, and a game gets what the launcher gave us.
+    if matches!(
+        rest.first().map(String::as_str),
+        Some("--status" | "--doctor" | "--set-game" | "--restore" | "--install-unit")
+            | Some("--version" | "-V" | "--help" | "-h")
+    ) {
+        signals::set_default(libc::SIGPIPE);
+    }
 
     // Mode parsing first: bail-out behaviour depends on whether there's a
     // game to hand off to, so nothing below may exit before we know the mode.

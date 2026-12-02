@@ -3,8 +3,11 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// A line on stderr. Never fails: a launcher that closed its log pipe must not
+/// be the reason a game doesn't start.
 pub fn warn(msg: impl AsRef<str>) {
-    eprintln!("gamescale: {}", msg.as_ref());
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "gamescale: {}", msg.as_ref());
 }
 
 pub fn debug_enabled() -> bool {
@@ -226,6 +229,16 @@ pub fn utc_timestamp() -> String {
         rem % 3600 / 60,
         rem % 60
     )
+}
+
+/// Where the broker listens, as the sandbox and the host both name it.
+pub fn default_broker_sock() -> String {
+    std::env::var("GAMESCALE_BROKER_SOCK").unwrap_or_else(|_| {
+        format!(
+            "{}/.local/state/gamescale/broker.sock",
+            std::env::var("HOME").unwrap_or_default()
+        )
+    })
 }
 
 /// Whether `cmd` resolves on PATH, the way `command -v` would find a program.

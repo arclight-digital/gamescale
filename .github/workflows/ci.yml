@@ -90,13 +90,14 @@ jobs:
       # install.sh was linted but never run, which is how a broken --help and a
       # checksum bypass both shipped. These exercise it without touching the
       # system: no launcher grants, no unit, nothing installed. From a checkout
-      # it installs the release build, so there has to be one.
+      # it installs the static release build, so there has to be one.
       - name: installer smoke test
         env:
           GAMESCALE_NO_FLATPAK: '1'
           GAMESCALE_NO_UNIT: '1'
         run: |
-          cargo build --release
+          RUSTFLAGS='-C target-feature=+crt-static' \
+            cargo build --release --target x86_64-unknown-linux-gnu
           ./install.sh --dry-run
           ./install.sh --uninstall --dry-run
           ./install.sh --help | grep -q GAMESCALE_NO_VERIFY

@@ -3,12 +3,63 @@
 
 use std::io;
 use std::os::fd::RawFd;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 static WRITE_END: AtomicI32 = AtomicI32::new(-1);
 static READ_END: AtomicI32 = AtomicI32::new(-1);
 
 pub const CAUGHT: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+
+// ---------------------------------------------------------------------------
+// What the game inherits. A wrapper must hand the game the signal dispositions
+// it was itself started with, as a shell's exec does: a launcher that ignores
+// SIGPIPE has games that write to a closed socket and get EPIPE, not killed.
+// Rust's runtime sets SIGPIPE to ignored before main, and its spawn resets it
+// to the default in every child, so the original is read before either: from
+// .init_array, which runs ahead of the runtime's own setup.
+// ---------------------------------------------------------------------------
+
+const INHERITABLE: [libc::c_int; 4] = [libc::SIGPIPE, libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+static INHERITED_IGNORED: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn record_inherited() {
+    let mut mask = 0;
+    for (i, sig) in INHERITABLE.iter().enumerate() {
+        // SAFETY: querying a disposition into a local.
+        unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(*sig, std::ptr::null(), &mut old) == 0
+                && old.sa_sigaction == libc::SIG_IGN
+            {
+                mask |= 1 << i;
+            }
+        }
+    }
+    INHERITED_IGNORED.store(mask, Ordering::Relaxed);
+}
+
+#[used]
+#[unsafe(link_section = ".init_array")]
+static RECORD_INHERITED: extern "C" fn() = record_inherited;
+
+fn inherited_ignored(sig: libc::c_int) -> bool {
+    let mask = INHERITED_IGNORED.load(Ordering::Relaxed);
+    INHERITABLE
+        .iter()
+        .position(|s| *s == sig)
+        .is_some_and(|i| mask & (1 << i) != 0)
+}
+
+/// For a child between fork and exec: what this process was started with
+/// ignored is ignored again. Only sigaction, so it is async-signal-safe.
+pub fn restore_inherited() -> io::Result<()> {
+    for sig in INHERITABLE {
+        if inherited_ignored(sig) {
+            set(sig, libc::SIG_IGN)?;
+        }
+    }
+    Ok(())
+}
 
 extern "C" fn on_signal(signo: libc::c_int) {
     let fd = WRITE_END.load(Ordering::Relaxed);
@@ -31,7 +82,8 @@ pub fn catch() -> io::Result<RawFd> {
         READ_END.store(fds[0], Ordering::Relaxed);
         WRITE_END.store(fds[1], Ordering::Relaxed);
     }
-    for sig in CAUGHT {
+    // A signal ignored on entry stays ignored, as a shell's trap leaves it.
+    for sig in CAUGHT.into_iter().filter(|s| !inherited_ignored(*s)) {
         set(sig, on_signal as extern "C" fn(libc::c_int) as usize)?;
     }
     Ok(READ_END.load(Ordering::Relaxed))
@@ -39,7 +91,7 @@ pub fn catch() -> io::Result<RawFd> {
 
 /// Back to the default action: what a shell's `trap - INT TERM` does.
 pub fn release() {
-    for sig in CAUGHT {
+    for sig in CAUGHT.into_iter().filter(|s| !inherited_ignored(*s)) {
         let _ = set(sig, libc::SIG_DFL);
     }
 }

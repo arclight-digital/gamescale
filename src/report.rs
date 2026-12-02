@@ -282,11 +282,18 @@ pub fn doctor(ctx: &Ctx) -> ! {
             )),
             Err(why) => {
                 d.bad(&format!("{what} not answering ({why})"));
-                if let Via::Socket(p) = via {
-                    d.more(&format!(
+                match via {
+                    Via::Socket(p) => d.more(&format!(
                         "at {}; on the host: systemctl --user restart gamescale-broker.socket",
                         p.display()
-                    ));
+                    )),
+                    Via::Spawn(_) => {
+                        d.more("no broker socket, and flatpak-spawn could not start one: it needs");
+                        d.more(
+                            "--talk-name=org.freedesktop.Flatpak. Better: gamescale --install-unit",
+                        );
+                        d.more("on the host adds the broker, and the launcher needs no grant");
+                    }
                 }
             }
         }

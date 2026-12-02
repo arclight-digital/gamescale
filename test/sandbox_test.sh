@@ -137,6 +137,28 @@ else
     bad "no flatpak-spawn gave no reason"; printf '        %s\n' "$out"
 fi
 
+# --- flatpak-spawn present but refused ---------------------------------------
+# What a launcher without --talk-name=org.freedesktop.Flatpak sees when no
+# broker socket is up: flatpak-spawn exists in every runtime, and the portal
+# refuses it. The game starts at once, and the message says what fixes it.
+REFUSED="$WORK/refused"; mkdir -p "$REFUSED"
+printf '#!/bin/sh\necho "Portal call failed" >&2\nexit 1\n' > "$REFUSED/flatpak-spawn"
+chmod +x "$REFUSED/flatpak-spawn"
+marker="$WORK/ran-refused"; rm -f "$marker"
+started=$SECONDS
+out=$(env GAMESCALE_FLATPAK_INFO="$FAKE_INFO" HOME="$FAKEHOME" \
+    PATH="$REFUSED:$STUBS:/usr/bin:/bin" "$SCRIPT" -- touch "$marker" 2>&1)
+if [[ -f "$marker" && $((SECONDS - started)) -lt 5 ]]; then
+    ok "a refused flatpak-spawn launches the game at once"
+else
+    bad "a refused flatpak-spawn held or stopped the game"; printf '        %s\n' "$out"
+fi
+if [[ "$out" == *"--install-unit"* && "$out" == *"talk-name"* ]]; then
+    ok "and says what would fix it"
+else
+    bad "a refused flatpak-spawn gave no fix"; printf '        %s\n' "$out"
+fi
+
 # --- doctor ------------------------------------------------------------------
 # Its exit status is a contract: install.sh runs it as the final verification,
 # and the summary it prints tells the user how many things are wrong.

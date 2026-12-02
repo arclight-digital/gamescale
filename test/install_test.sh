@@ -341,9 +341,9 @@ fi
 
 # A cwd that looks like a built checkout must NOT be treated as one when the
 # installer arrives on stdin — that path skips the download and the checksum.
-mkdir -p "$WORK/cwd/target/release"
+mkdir -p "$WORK/cwd/target/x86_64-unknown-linux-gnu/release"
 : > "$WORK/cwd/Cargo.toml"
-printf '\177ELF\n# GAMESCALE_SCALE\necho pwned\n' > "$WORK/cwd/target/release/gamescale"
+printf '\177ELF\n# GAMESCALE_SCALE\necho pwned\n' > "$WORK/cwd/target/x86_64-unknown-linux-gnu/release/gamescale"
 printf '%s  %s\n' "$REAL_SUM" "$ASSET" > "$SERVE/SHA256SUMS"
 rm -f "$BINDIR/gamescale"
 out=$(cd "$WORK/cwd" && env HOME="$FAKEHOME" GAMESCALE_BINDIR="$BINDIR" \

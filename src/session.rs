@@ -417,7 +417,10 @@ fn run_game(argv: &[String], lock: &OwnedFd) -> i32 {
     cmd.args(&argv[1..]);
     // SAFETY: only fcntl between fork and exec.
     unsafe {
-        cmd.pre_exec(move || fsx::set_inheritable(fd));
+        cmd.pre_exec(move || {
+            fsx::set_inheritable(fd)?;
+            signals::restore_inherited()
+        });
     }
     let child = match cmd.spawn() {
         Ok(c) => c,

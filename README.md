@@ -37,9 +37,17 @@ suspend or a hotplug.
 curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh
 ```
 
-Or from a checkout: `cargo build --release && ./install.sh` (a checkout also
-installs the top-bar indicator extension). Releases are one static binary for
-x86_64, so the same file runs on the host and inside every Flatpak runtime. Installs to `~/.local/bin/gamescale`, grants the
+Or from a checkout (a checkout also installs the top-bar indicator
+extension):
+
+```sh
+RUSTFLAGS='-C target-feature=+crt-static' \
+    cargo build --release --target x86_64-unknown-linux-gnu
+./install.sh
+```
+
+It is built static so the same file runs on the host and inside every Flatpak
+runtime, whatever glibc each ships; releases are that build, for x86_64. Installs to `~/.local/bin/gamescale`, grants the
 launchers you name what they need, installs the login reconcile unit, runs
 `--doctor`. Re-runnable; downloads are checksum-verified; `--uninstall`
 removes everything.

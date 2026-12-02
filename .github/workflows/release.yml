@@ -81,7 +81,6 @@ jobs:
           ./test/env_test.sh
           ./test/install_test.sh
           ./test/extension_test.sh
-          mkdir -p target/release && cp gamescale-x86_64 target/release/gamescale
           GAMESCALE_NO_FLATPAK=1 GAMESCALE_NO_UNIT=1 ./install.sh --dry-run
           GAMESCALE_NO_FLATPAK=1 GAMESCALE_NO_UNIT=1 ./install.sh --uninstall --dry-run
         timeout-minutes: 10

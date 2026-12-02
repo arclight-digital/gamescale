@@ -143,10 +143,7 @@ pub fn start(via: &Via, request: &str, argv: &[String]) -> ! {
         if let Some(why) = reply.strip_prefix("no ") {
             unmodified(argv, Some(why));
         }
-        unmodified(
-            argv,
-            Some("the gamescale broker gave no answer; launching unmodified"),
-        );
+        unmodified(argv, Some(&no_answer(via)));
     }
 
     let sigfd = signals::catch().ok();
@@ -160,7 +157,7 @@ pub fn start(via: &Via, request: &str, argv: &[String]) -> ! {
             for fd in keep {
                 fsx::set_inheritable(fd)?;
             }
-            Ok(())
+            signals::restore_inherited()
         });
     }
     let status = match cmd.spawn() {
@@ -187,6 +184,22 @@ pub fn start(via: &Via, request: &str, argv: &[String]) -> ! {
     }
     drop(link);
     crate::exit_like(status)
+}
+
+/// Why nothing answered, and what fixes it. Through flatpak-spawn the usual
+/// cause is a launcher without the grant, which is what a launcher should be.
+pub fn no_answer(via: &Via) -> String {
+    match via {
+        Via::Socket(_) => "the gamescale broker gave no answer; launching unmodified".into(),
+        Via::Spawn(_) => {
+            let sock = crate::util::default_broker_sock();
+            format!(
+                "no gamescale broker listens at {sock}, and flatpak-spawn could not start one \
+                 (that needs --talk-name=org.freedesktop.Flatpak); gamescale --install-unit \
+                 on the host adds the broker. Launching unmodified"
+            )
+        }
+    }
 }
 
 /// Launch unmodified, with a word about why.

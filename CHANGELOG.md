@@ -27,9 +27,15 @@ which is the failure this tool exists not to cause.
   the host answers; the display is checked by running them on the host.
 - **The installer takes the binary.** `install.sh` downloads
   `gamescale-x86_64` and checks it against `SHA256SUMS` as before. It refuses
-  other architectures, which can build from a checkout with
-  `cargo build --release`. It no longer needs python3 to edit the list of
-  enabled extensions.
+  other architectures, which can build from a checkout; from a checkout it
+  installs the static build (see the README). It no longer needs python3 to
+  edit the list of enabled extensions.
+- **Inside a sandbox, `--restore` and `--install-unit` always refuse** and say
+  to run them on the host. In 2.x they worked through `flatpak-spawn` when the
+  launcher had the grant.
+- **A game inherits the launcher's signal dispositions.** A SIGPIPE (or TERM,
+  INT, HUP) the launcher ignores stays ignored in the game, as a shell's
+  `exec` left it; 2.1's sandbox client reset SIGPIPE to the default.
 
 ### Removed
 

@@ -806,6 +806,62 @@ said "no games.conf" "doctor says when there is no config at all"
 if [[ $rc -eq 0 ]]; then ok "no games.conf is not a failure"; else
     bad "the absence of a config failed doctor"; fi
 
+# --- the game inherits the launcher's signal dispositions --------------------
+# A wrapper must not change how the game treats signals. A launcher that
+# ignores SIGPIPE has games that get EPIPE from a closed socket rather than
+# being killed by it; gamescale's runtime ignores SIGPIPE for itself and resets
+# it for children, so the inherited setting is handed back explicitly.
+pipe_ignored() {  # pipe_ignored -> 0 if the game saw SIGPIPE ignored
+    local mask
+    mask=$(sed -n 's/^SigIgn:[[:space:]]*//p' "$WORK/sigign" 2>/dev/null)
+    [[ -n "$mask" ]] && (( 16#$mask & 0x1000 ))
+}
+for how in "-x --" "--"; do
+    rm -f "$WORK/sigign"
+    # shellcheck disable=SC2016,SC2086  # $how is two words on purpose
+    (trap '' PIPE; gs $how sh -c 'cat /proc/self/status > "$0"' "$WORK/sigign")
+    if pipe_ignored; then
+        ok "a launcher's ignored SIGPIPE stays ignored in the game (${how% --})"
+    else
+        bad "the game lost the launcher's ignored SIGPIPE (${how% --})"
+    fi
+    rm -f "$WORK/sigign"
+    # shellcheck disable=SC2016,SC2086
+    (trap - PIPE; gs $how sh -c 'cat /proc/self/status > "$0"' "$WORK/sigign")
+    if [[ -f "$WORK/sigign" ]] && ! pipe_ignored; then
+        ok "and a default SIGPIPE stays the default (${how% --})"
+    else
+        bad "the game got SIGPIPE ignored that the launcher did not (${how% --})"
+    fi
+done
+
+# --- output that has nowhere to go ----------------------------------------------
+# A launcher can close its log pipe, and a person can pipe --status into head.
+# Neither may crash anything: the first must still start the game, the second
+# ends the way any command line tool does when its reader goes away.
+# A pipe whose reader is gone, not a closed descriptor: writing to that fails
+# with EPIPE, which is what a launcher that stopped reading its log looks like.
+marker="$WORK/broken-stderr"; rm -f "$marker"
+python3 -I -c '
+import os, subprocess, sys
+r, w = os.pipe()
+os.close(r)
+subprocess.run(sys.argv[1:], stderr=w)
+' env DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG" GAMESCALE_NO_WATCH=1 \
+    HOME="$FAKEHOME" PATH="$STUBS:$PATH" "$SCRIPT" -e A=1 -- touch "$marker"
+if [[ -f "$marker" ]]; then
+    ok "a launcher that stopped reading stderr still gets its game"
+else
+    bad "a broken stderr stopped the game"
+fi
+err=$( { env DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG" HOME="$FAKEHOME" \
+    PATH="$STUBS:$PATH" "$SCRIPT" --doctor | head -n 1 >/dev/null; } 2>&1)
+if [[ "$err" != *panicked* ]]; then
+    ok "a reader that goes away ends --doctor quietly"
+else
+    bad "--doctor panicked on a closed pipe"; printf '        %s\n' "$err"
+fi
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
