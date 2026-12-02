@@ -1,0 +1,95 @@
+gamescale — run a game at 1x monitor scale so XWayland hands it the panel's
+real mode instead of an overscaled framebuffer, compensating desktop font and
+cursor size so alt-tabbing stays usable. Restores on exit.
+
+Restoring cannot be owned by anything that dies with the game — the Steam
+flatpak's portal connection dies with the sandbox — so three independent
+layers each suffice: restoring when the game exits; a host-side watchdog
+blocking on an flock the game's process holds, which the kernel releases
+however the game dies; and `--restore` at login. State lives on the host
+filesystem so all three layers, and you, see the same file.
+
+A fourth layer runs only while the game does. mutter applies our layout with
+the TEMPORARY method and never writes it down, so it puts the old scale back
+on its own after a suspend/resume or a hotplug — leaving the compensation
+below stranded on top of the desktop's own scale. The keeper watches
+MonitorsChanged and re-asserts.
+
+Inside a Flatpak, the host half runs in the BROKER: gamescale-broker.socket
+listens in the state directory the launcher can already write, and each
+connection starts `gamescale --broker` on the host. The sandbox sends one
+fixed request (a scale and three switches), never a command, and holds the
+connection for the game's lifetime; the broker restores when told to stop or
+when the connection closes, however the sandbox went away. Without a broker,
+flatpak-spawn --host starts the same broker, which needs --talk-name=
+org.freedesktop.Flatpak — a grant that lets the launcher run anything on the
+host.
+
+SETUP
+
+  install -Dm755 gamescale ~/.local/bin/gamescale
+  gamescale --install-unit
+
+  flatpak override --user \
+      --filesystem="$HOME/.local/bin:ro" \
+      --filesystem="$HOME/.local/state/gamescale:create" \
+      --env=PATH="/app/bin:/app/utils/bin:/usr/bin:$HOME/.local/bin" \
+      com.valvesoftware.Steam
+
+  gamescale --doctor          verify every moving part
+  gamescale --restore         put the display back if a run left it at 1x
+  gamescale --install-unit    install the login reconcile service and the
+                              broker for sandboxed launchers
+  gamescale --version         print the installed version
+
+  Steam launch option:  gamescale %command%
+
+FLAGS
+
+  Wrapper behaviour:
+    -x, --no-scale        env-only: export, exec, touch nothing else
+    -f, --no-font         same as GAMESCALE_NO_FONT=1
+    -s, --scale FACTOR    same as GAMESCALE_SCALE=FACTOR
+
+  Environment shorthands, each DEFINED as an alias of -e. None changes how,
+  or whether, anything is scaled. On stock Valve Proton -w and -n are
+  currently inert (see --doctor); GE-Proton and proton-cachyos honour them.
+  When a name rots, `-e THE_RIGHT_NAME=1` works with no release.
+    -w, --env-wayland     -e PROTON_ENABLE_WAYLAND=1
+    -n, --env-ntsync      -e PROTON_USE_NTSYNC=1
+    -m, --env-mangohud    -e MANGOHUD=1
+    -e, --env KEY=VAL     export KEY=VAL into the launched command; repeatable
+
+  Short flags combine (-wn, -xm). Parsing stops at the first non-flag
+  argument or at --, so both forms work:
+
+    gamescale [flags] %command%
+    gamescale [flags] -- /path/to/game
+
+  The prefix form, PROTON_ENABLE_WAYLAND=1 gamescale %command%, keeps
+  working; nothing here replaces it.
+
+PER-GAME DEFAULTS
+
+  ~/.local/state/gamescale/games.conf:
+
+    1817070 = wn                  # letters are the flag letters above
+    620     = w, MANGOHUD=1       # anything value-carrying is written out
+    22380   = x                   # env-only
+
+  Consulted only when SteamAppId is in the environment AND the command line
+  carries no flags at all; any explicit flag disables the lookup for that
+  launch — all or nothing, never a per-key merge. Precedence for any
+  variable: explicit flags > games.conf > inherited environment. Every
+  export is echoed at launch with its source.
+
+    gamescale --set-game 1817070 wn      write an entry
+    gamescale --set-game 1817070 -       remove one
+    gamescale --status 1817070           what that game would get
+
+ENV
+  GAMESCALE_SCALE     scale while playing        (default: 1)
+  GAMESCALE_NO_FONT   1 to skip font/cursor compensation
+  GAMESCALE_NO_WATCH  1 to skip the host watchdog
+  GAMESCALE_NO_KEEP   1 to let mutter take the scale back mid-game
+  GAMESCALE_DEBUG     1 for verbose logging
