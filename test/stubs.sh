@@ -25,6 +25,8 @@
 make_stubs() {
     local dir="$1"
     mkdir -p "$dir"
+    # gamescale calls the display program through this seam instead of mutter.
+    export GAMESCALE_DISPLAY_CMD="$dir/python3"
 
     # The display program. Records what it was asked to do, answers `read` from
     # the fixture, and refuses configurations that name a monitor the fixture

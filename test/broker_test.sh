@@ -20,7 +20,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SCRIPT="$ROOT/gamescale.sh"
+SCRIPT="${GAMESCALE_BIN:-$ROOT/target/debug/gamescale}"
 WORK=$(mktemp -d); export WORK
 cleanup() { pkill -9 -f "$WORK" 2>/dev/null; rm -rf "$WORK"; }
 trap cleanup EXIT
@@ -43,7 +43,7 @@ mkdir -p "$GSDIR"
 make_stubs "$STUBS"
 
 FIXTURE=$(printf 'eDP-1\t1.3333333730697632\tyes\t0\t0\tnormal')
-VERSION=$(sed -n 's/^readonly VERSION="\(.*\)"$/\1/p' "$SCRIPT")
+VERSION=$("$SCRIPT" --version | cut -d" " -f2)
 
 PASS=0; FAIL=0
 ok()  { printf '  \033[32mok\033[0m   %s\n' "$1"; PASS=$((PASS + 1)); }
@@ -83,10 +83,10 @@ dead()    { ! kill -0 "$1" 2>/dev/null; }
 # FIX and PY_FAIL_RC vary it per case; env takes the last of a name it is given.
 BROKER_ENV=(DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG"
             SYSTEMD_RUN_LOG="$RUN_LOG" HOME="$FAKEHOME" PATH="$STUBS:/usr/bin:/bin")
-BROKER_CMD=(env "${BROKER_ENV[@]}" bash "$SCRIPT" --broker)
+BROKER_CMD=(env "${BROKER_ENV[@]}" "$SCRIPT" --broker)
 broker_argv() {
     BARGV=(env "${BROKER_ENV[@]}" ${FIX:+DETECT_FIXTURE="$FIX"}
-           ${PY_FAIL_RC:+PY_FAIL_RC="$PY_FAIL_RC"} bash "$SCRIPT" --broker)
+           ${PY_FAIL_RC:+PY_FAIL_RC="$PY_FAIL_RC"} "$SCRIPT" --broker)
 }
 broker() { broker_argv; "${BARGV[@]}" 2>>"$BROKER_ERR"; }
 
@@ -393,7 +393,7 @@ stop_activator() { kill "$APID" 2>/dev/null; wait "$APID" 2>/dev/null; rm -f "$S
 sandboxed() {  # sandboxed ARGS...  ->  OUT, RC
     OUT=$(env GAMESCALE_FLATPAK_INFO="$FAKE_INFO" HOME="$FAKEHOME" \
         SPAWN_LOG="$SPAWN_LOG" PY_LOG="$SB_PY_LOG" GS_LOG="$SB_GS_LOG" \
-        PATH="$STUBS:$ROOT:/app/bin:/app/utils/bin:/usr/bin:/bin" \
+        PATH="$STUBS:$(dirname "$SCRIPT"):/app/bin:/app/utils/bin:/usr/bin:/bin" \
         "$@" 2>&1)
     RC=$?
 }
@@ -401,7 +401,7 @@ sandboxed() {  # sandboxed ARGS...  ->  OUT, RC
 start_activator
 reset
 # shellcheck disable=SC2016  # expands in the game's shell
-sandboxed bash "$SCRIPT" -e FOO=bar -- sh -c \
+sandboxed "$SCRIPT" -e FOO=bar -- sh -c \
     '[ -f "$0" ] && echo "scaled FOO=$FOO" > "$1"; exit 7' "$STATE" "$WORK/marker"
 if [[ "$(cat "$WORK/marker" 2>/dev/null)" == "scaled FOO=bar" ]]; then
     ok "the game runs scaled, with the sandbox's exports"
@@ -436,7 +436,7 @@ fi
 
 reset
 # shellcheck disable=SC2016
-sandboxed bash "$SCRIPT" -- sh -c 'kill -TERM $$'
+sandboxed "$SCRIPT" -- sh -c 'kill -TERM $$'
 if [[ $RC == 143 ]]; then
     ok "a game killed by a signal is reported as one"
 else
@@ -444,7 +444,7 @@ else
 fi
 
 reset
-sandboxed env SteamAppId=730 bash "$SCRIPT" -f -- true
+sandboxed env SteamAppId=730 "$SCRIPT" -f -- true
 if grep -q 'for app 730' "$BROKER_ERR"; then
     ok "SteamAppId reaches the broker"
 else
@@ -457,7 +457,7 @@ else
 fi
 
 reset
-sandboxed bash "$SCRIPT" -s 9 -- touch "$WORK/marker"
+sandboxed "$SCRIPT" -s 9 -- touch "$WORK/marker"
 if [[ -f "$WORK/marker" && "$OUT" == *"bad scale"* && ! -s "$LOG" ]]; then
     ok "a scale the broker refuses launches unmodified, and says why"
 else
@@ -465,7 +465,7 @@ else
 fi
 
 reset
-sandboxed bash "$SCRIPT" -x -- touch "$WORK/marker"
+sandboxed "$SCRIPT" -x -- touch "$WORK/marker"
 if [[ -f "$WORK/marker" && ! -s "$BROKER_ERR" ]]; then
     ok "-x never reaches the broker"
 else
@@ -478,8 +478,8 @@ reset
 # shellcheck disable=SC2016
 env GAMESCALE_FLATPAK_INFO="$FAKE_INFO" HOME="$FAKEHOME" SPAWN_LOG="$SPAWN_LOG" \
     PY_LOG="$SB_PY_LOG" GS_LOG="$SB_GS_LOG" \
-    PATH="$STUBS:$ROOT:/usr/bin:/bin" \
-    bash "$SCRIPT" -- sh -c 'echo $$ > "$0"; exec sleep 30' "$WORK/game.pid" \
+    PATH="$STUBS:$(dirname "$SCRIPT"):/usr/bin:/bin" \
+    "$SCRIPT" -- sh -c 'echo $$ > "$0"; exec sleep 30' "$WORK/game.pid" \
     >/dev/null 2>&1 &
 client=$!
 disown "$client"
@@ -501,7 +501,7 @@ fi
 
 # --- doctor and status, through the broker ---------------------------------------
 reset
-sandboxed bash "$SCRIPT" --doctor
+sandboxed "$SCRIPT" --doctor
 if [[ $RC == 0 && "$OUT" == *"broker answers (gamescale $VERSION)"* ]]; then
     ok "doctor in the sandbox reaches the broker and passes"
 else
@@ -512,13 +512,13 @@ if [[ ! -s "$SPAWN_LOG" && ! -s "$SB_PY_LOG" ]]; then
 else
     bad "doctor in the sandbox reached for the host"
 fi
-sandboxed bash "$SCRIPT" --status
+sandboxed "$SCRIPT" --status
 if [[ "$OUT" == *"host access:  broker (gamescale $VERSION)"* ]]; then
     ok "status names the broker"
 else
     bad "status: $OUT"
 fi
-sandboxed bash "$SCRIPT" --restore
+sandboxed "$SCRIPT" --restore
 if [[ $RC == 1 && "$OUT" == *"runs on the host"* ]]; then
     ok "--restore in the sandbox points at the host"
 else
@@ -527,7 +527,7 @@ fi
 
 out=$(env HOME="$FAKEHOME" DETECT_FIXTURE="$FIXTURE" PY_LOG="$WORK/host-py.log" \
     GS_LOG="$WORK/host-gs.log" PATH="$STUBS:/usr/bin:/bin" \
-    bash "$SCRIPT" --doctor 2>&1)
+    "$SCRIPT" --doctor 2>&1)
 if [[ "$out" == *"broker listening for Flatpak launchers"* ]]; then
     ok "doctor on the host sees the broker"
 else
@@ -538,13 +538,59 @@ stop_activator
 # A socket file nobody listens on: the game still starts.
 reset
 "$REAL_PY" -I -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$SOCK"
-sandboxed bash "$SCRIPT" -- touch "$WORK/marker"
+sandboxed "$SCRIPT" -- touch "$WORK/marker"
 if [[ -f "$WORK/marker" && "$OUT" == *"cannot reach the gamescale broker"* ]]; then
     ok "a dead broker launches the game unmodified, and says why"
 else
     bad "a dead broker: $OUT"
 fi
 rm -f "$SOCK"
+
+# --- mixed versions -------------------------------------------------------------
+# A launcher keeps the copy it started with until it restarts, and an OS image's
+# broker and a home copy on the sandbox PATH can differ for a while. The last
+# bash release and this one speak the same protocol, so each must work with the
+# other, both ways round.
+OLD="$WORK/gamescale-2.1.sh"
+if git -C "$ROOT" show v2.1.0:gamescale.sh > "$OLD" 2>/dev/null; then
+    # shellcheck disable=SC2016  # expands in the game's shell
+    game='[ -f "$0" ] && touch "$1"; exit "$2"'
+    mixed_ok() {  # mixed_ok RC
+        [[ -f "$WORK/marker" && $RC == "$1" && ! -f "$STATE" ]] \
+            && grep -q 'eDP-1;1.3333333730697632;yes' "$LOG"
+    }
+
+    start_activator
+    reset
+    sandboxed bash "$OLD" -- sh -c "$game" "$STATE" "$WORK/marker" 5
+    if mixed_ok 5; then
+        ok "the 2.1 client runs a game scaled through this broker, and it restores"
+    else
+        bad "2.1 client, this broker (rc $RC)"; printf '%s\n' "$OUT" | sed 's/^/        /'
+    fi
+    stop_activator
+
+    SAVED_CMD=("${BROKER_CMD[@]}")
+    BROKER_CMD=(env "${BROKER_ENV[@]}" bash "$OLD" --broker)
+    start_activator
+    reset
+    sandboxed "$SCRIPT" -- sh -c "$game" "$STATE" "$WORK/marker" 6
+    if mixed_ok 6; then
+        ok "this client runs a game scaled through the 2.1 broker, and it restores"
+    else
+        bad "this client, 2.1 broker (rc $RC)"; printf '%s\n' "$OUT" | sed 's/^/        /'
+    fi
+    sandboxed "$SCRIPT" --status
+    if [[ "$OUT" == *"host access:  broker (gamescale 2.1.0)"* ]]; then
+        ok "status names the older broker's version"
+    else
+        bad "status against the 2.1 broker: $OUT"
+    fi
+    stop_activator
+    BROKER_CMD=("${SAVED_CMD[@]}")
+else
+    echo "  skip mixed versions (no v2.1.0 tag in this checkout)"
+fi
 
 # --- the units ----------------------------------------------------------------
 # --install-unit writes them for a home copy; the release ships the same text
@@ -555,7 +601,7 @@ mkdir -p "$WORK/ctl"
 printf '#!/bin/sh\necho "$*" >> "$CTL_LOG"\n' > "$WORK/ctl/systemctl"
 chmod +x "$WORK/ctl/systemctl"
 env HOME="$UNITHOME" CTL_LOG="$CTL_LOG" PATH="$WORK/ctl:/usr/bin:/bin" \
-    bash "$SCRIPT" --install-unit >/dev/null 2>&1
+    "$SCRIPT" --install-unit >/dev/null 2>&1
 drift=0
 for unit in gamescale-broker.socket gamescale-broker@.service; do
     sed "s|^ExecStart=$SCRIPT --broker\$|ExecStart=/usr/bin/gamescale --broker|" \

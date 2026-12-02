@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/gamescale.sh"
+SCRIPT="${GAMESCALE_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/gamescale}"
 WORK=$(mktemp -d)
 trap 'pkill -9 -f "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 
@@ -52,7 +52,7 @@ gs() {
     : > "$LOG"; : > "$GS_LOG"
     OUT=$(env DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG" \
         GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-        bash "$SCRIPT" "$@" 2>&1)
+        "$SCRIPT" "$@" 2>&1)
 }
 
 # As above, with extra environment for the launch — the inherited half of the
@@ -64,7 +64,7 @@ gsenv() {  # gsenv KEY=VAL... -- gamescale args...
     : > "$LOG"; : > "$GS_LOG"
     OUT=$(env DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG" \
         GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-        "${pre[@]}" bash "$SCRIPT" "$@" 2>&1)
+        "${pre[@]}" "$SCRIPT" "$@" 2>&1)
 }
 
 said()    { if [[ "$OUT" == *"$1"* ]]; then ok "$2"; else
@@ -116,7 +116,7 @@ done
 # Second, --help quotes the table, and a quote that has drifted from the code
 # is worse than no quote at all: it is documentation that lies. The script's
 # header is the help text, so this compares the two directly.
-HELP=$(bash "$SCRIPT" --help)
+HELP=$("$SCRIPT" --help)
 for letter in w n m; do
     if grep -qE -- "-$letter, --env-[a-z-]+ +-e ${EXPECT_EXPANDS[$letter]}$" \
             <<<"$HELP"; then
@@ -404,7 +404,7 @@ saidnot "-x is env-only" "-x with an env shorthand warns about nothing"
 rm -f "$STATE"
 env DETECT_FIXTURE="$FIXTURE" PY_LOG="$WORK/x.log" GS_LOG="$GS_LOG" \
     GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    setsid bash "$SCRIPT" -x -w -- sleep 30 >/dev/null 2>&1 &
+    setsid "$SCRIPT" -x -w -- sleep 30 >/dev/null 2>&1 &
 xpid=$!
 held=1
 for _ in $(seq 1 50); do
@@ -423,14 +423,14 @@ fi
 : > "$LOG"
 scaled_out=$(env DETECT_FIXTURE="$FIXTURE" PY_LOG="$WORK/scaled.log" GS_LOG="$GS_LOG" \
     GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    setsid bash "$SCRIPT" -- sleep 30 2>&1 &
+    setsid "$SCRIPT" -- sleep 30 2>&1 &
     for _ in $(seq 1 50); do
         flock -n "$LOCK" -c true 2>/dev/null || break
         sleep 0.1
     done
     env DETECT_FIXTURE="$FIXTURE" PY_LOG="$WORK/x2.log" GS_LOG="$GS_LOG" \
         GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-        bash "$SCRIPT" -x -w -- true 2>&1)
+        "$SCRIPT" -x -w -- true 2>&1)
 if [[ "$scaled_out" == *"exporting PROTON_ENABLE_WAYLAND=1"* \
    && "$scaled_out" != *"another gamescale"* ]]; then
     ok "an -x launch is not refused while a scaled game holds the lock"
@@ -456,7 +456,7 @@ rm -f "$STATE"
 rm -f "$marker"
 NODEPS="$WORK/nodeps"; mkdir -p "$NODEPS"
 OUT=$(env GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$NODEPS:/usr/bin:/bin" \
-    bash "$SCRIPT" -x -w -- touch "$marker" 2>&1)
+    "$SCRIPT" -x -w -- touch "$marker" 2>&1)
 if [[ -f "$marker" && "$OUT" == *"exporting PROTON_ENABLE_WAYLAND=1"* ]]; then
     ok "-x works with no gsettings and no python3 on PATH"
 else
@@ -681,7 +681,7 @@ fi
 doctor() {  # doctor EXTRA-ENV...
     OUT=$(env DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG" \
         HOME="$FAKEHOME" PATH="$STUBS:/usr/bin:/bin" "$@" \
-        bash "$SCRIPT" --doctor 2>&1)
+        "$SCRIPT" --doctor 2>&1)
     return $?
 }
 

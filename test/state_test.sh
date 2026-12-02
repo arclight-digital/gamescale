@@ -18,7 +18,7 @@
 
 set -uo pipefail
 
-SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/gamescale.sh"
+SCRIPT="${GAMESCALE_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/gamescale}"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -55,7 +55,7 @@ run() {  # run MODE-ARGS... ; returns exit status, fills $LOG and $GS_LOG
 }
 
 # run, plus whatever extra environment a case needs, e.g. PY_FAIL_RC=2.
-gs() { run bash "$SCRIPT" "$@"; }
+gs() { run "$SCRIPT" "$@"; }
 
 # What was handed to the display program, minus the `read` calls. A full run
 # logs two: the 1x apply on the way in, and the restore on the way out.
@@ -158,7 +158,7 @@ monitor=eDP-1,HDMI-1;1.3333333730697632;yes;0;0;normal
 EOF
 DETECT_FIXTURE=$(printf 'eDP-1\t1\tyes\t0\t0\tnormal') PY_LOG="$LOG" \
 GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" --restore >/dev/null 2>&1
+    "$SCRIPT" --restore >/dev/null 2>&1
 if applied | grep -q -- '--pack eDP-1;1.3333333730697632'; then
     ok "survivor: the absent connector is dropped, the present one replayed"
 else
@@ -178,7 +178,7 @@ fi
 : > "$LOG"; rm -f "$STATE"
 env DETECT_FIXTURE="$TWO_MONITORS" PY_LOG="$LOG" GS_LOG="$GS_LOG" \
     GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" -- sh -c "cat '$STATE' > '$WORK/during'; cat '$RUNF' > '$WORK/during.run'; stat -c %a '$STATE' > '$WORK/during.mode'" \
+    "$SCRIPT" -- sh -c "cat '$STATE' > '$WORK/during'; cat '$RUNF' > '$WORK/during.run'; stat -c %a '$STATE' > '$WORK/during.mode'" \
     >/dev/null 2>&1
 if grep -qE '^[0-9A-Za-z-]+$' "$WORK/during.run" 2>/dev/null; then
     ok "the run is identified in a sibling file"
@@ -223,7 +223,7 @@ fi
 : > "$LOG"; rm -f "$STATE"
 env DETECT_FIXTURE="$TWO_MONITORS" PY_LOG="$LOG" GS_LOG="$GS_LOG" \
     GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    setsid bash "$SCRIPT" -- sleep 60 >/dev/null 2>&1 &
+    setsid "$SCRIPT" -- sleep 60 >/dev/null 2>&1 &
 first=$!
 
 # Wait for the lock to actually be taken rather than sleeping and hoping. A
@@ -243,7 +243,7 @@ fi
 SECOND_LOG="$WORK/second.log"; : > "$SECOND_LOG"
 second_out=$(env DETECT_FIXTURE="$TWO_MONITORS" PY_LOG="$SECOND_LOG" GS_LOG="$GS_LOG" \
     GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" -- true 2>&1)
+    "$SCRIPT" -- true 2>&1)
 if grep -qE '^- (apply|verify)' "$SECOND_LOG"; then
     bad "second run left the first one's display alone"
     printf '        sent: %s\n' "$(cat "$SECOND_LOG")"
@@ -296,7 +296,7 @@ else
 fi
 
 : > "$LOG"; : > "$GS_LOG"; rm -f "$STATE"
-run env GAMESCALE_NO_FONT=1 bash "$SCRIPT" -- true
+run env GAMESCALE_NO_FONT=1 "$SCRIPT" -- true
 # The contract is that the font is never SCALED, not that gsettings is never
 # called: restore still writes back the values read at startup, which with this
 # flag set are the values already there. Idempotent, and correct if the flag is
@@ -315,7 +315,7 @@ fi
 
 # --- a non-default GAMESCALE_SCALE is honoured -----------------------------
 : > "$LOG"; rm -f "$STATE"
-run env GAMESCALE_SCALE=1.5 bash "$SCRIPT" -- true
+run env GAMESCALE_SCALE=1.5 "$SCRIPT" -- true
 if packed | grep -q ';1.5;'; then
     ok "GAMESCALE_SCALE reaches the configuration"
 else
@@ -334,7 +334,7 @@ cursor_size=24
 monitor=eDP-1;1.5;yes;0;0;normal
 monitor=HDMI-1;1.5;no;1920;0;normal
 EOF
-run env GS_FAIL_SET=text-scaling-factor bash "$SCRIPT" --restore
+run env GS_FAIL_SET=text-scaling-factor "$SCRIPT" --restore
 rc=$?
 if [[ -f "$STATE" ]]; then
     ok "partial restore keeps the state for another layer to retry"
@@ -353,7 +353,7 @@ fi
 # failure mode into "my game will not start from Steam".
 : > "$LOG"; rm -f "$STATE"
 marker="$WORK/ran"; rm -f "$marker"
-run env PY_FAIL_RC=2 bash "$SCRIPT" -- touch "$marker"
+run env PY_FAIL_RC=2 "$SCRIPT" -- touch "$marker"
 if [[ -f "$marker" ]]; then
     ok "mutter refusing the layout still launches the game"
 else
@@ -369,7 +369,7 @@ fi
 # the display back, so the display must not move.
 : > "$LOG"; rm -f "$STATE"; rm -f "$marker"
 chmod 500 "$FAKEHOME/.local/state/gamescale"
-run bash "$SCRIPT" -- touch "$marker"
+run "$SCRIPT" -- touch "$marker"
 chmod 700 "$FAKEHOME/.local/state/gamescale"
 if [[ -f "$marker" ]]; then
     ok "an unwritable state dir still launches the game"
@@ -392,7 +392,7 @@ text_scale=1.0
 cursor_size=24
 monitor=DP-9;1.5;yes;0;0;normal
 EOF
-run bash "$SCRIPT" -- touch "$marker"
+run "$SCRIPT" -- touch "$marker"
 if [[ -f "$marker" ]]; then
     ok "an unrestorable leftover still launches the game"
 else
