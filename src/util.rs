@@ -48,7 +48,8 @@ pub fn is_token(s: &str) -> bool {
 /// carrying whitespace, quotes or metacharacters.
 pub fn is_connector(s: &str) -> bool {
     !s.is_empty()
-        && s.split(['-', '_']).all(|part| all(part, |b| b.is_ascii_alphanumeric()))
+        && s.split(['-', '_'])
+            .all(|part| all(part, |b| b.is_ascii_alphanumeric()))
 }
 
 /// A POSIX variable name. The value is passed through byte for byte, but the
@@ -88,7 +89,11 @@ pub fn split_comment(line: &str) -> (&str, Option<&str>) {
 /// trailing newlines dropped, nothing at all for an empty file.
 pub fn shell_lines(blob: &str) -> Vec<&str> {
     let blob = blob.trim_end_matches('\n');
-    if blob.is_empty() { Vec::new() } else { blob.split('\n').collect() }
+    if blob.is_empty() {
+        Vec::new()
+    } else {
+        blob.split('\n').collect()
+    }
 }
 
 /// awk's numeric conversion of a string: the longest leading number, else 0.
@@ -134,10 +139,20 @@ pub fn awk_num(s: &str) -> f64 {
 /// C's `%.<prec>g`, which is what awk printed every derived number with.
 pub fn fmt_g(x: f64, prec: usize) -> String {
     if x == 0.0 {
-        return if x.is_sign_negative() { "-0".into() } else { "0".into() };
+        return if x.is_sign_negative() {
+            "-0".into()
+        } else {
+            "0".into()
+        };
     }
     if !x.is_finite() {
-        return if x.is_nan() { "nan".into() } else if x > 0.0 { "inf".into() } else { "-inf".into() };
+        return if x.is_nan() {
+            "nan".into()
+        } else if x > 0.0 {
+            "inf".into()
+        } else {
+            "-inf".into()
+        };
     }
     let p = prec.max(1);
     let sci = format!("{:.*e}", p - 1, x);
@@ -154,7 +169,11 @@ pub fn fmt_g(x: f64, prec: usize) -> String {
 }
 
 fn strip_zeros(s: &str) -> &str {
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s }
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        s
+    }
 }
 
 /// Python's `repr` of a float: the shortest text that reads back as the same
@@ -162,7 +181,13 @@ fn strip_zeros(s: &str) -> &str {
 /// in this form, and restoring replays them verbatim.
 pub fn py_repr(x: f64) -> String {
     if !x.is_finite() {
-        return if x.is_nan() { "nan".into() } else if x > 0.0 { "inf".into() } else { "-inf".into() };
+        return if x.is_nan() {
+            "nan".into()
+        } else if x > 0.0 {
+            "inf".into()
+        } else {
+            "-inf".into()
+        };
     }
     let abs = x.abs();
     if abs != 0.0 && !(1e-4..1e16).contains(&abs) {
@@ -268,7 +293,10 @@ mod tests {
 
     #[test]
     fn comments() {
-        assert_eq!(split_comment("620 = w  # Game"), ("620 = w ", Some(" Game")));
+        assert_eq!(
+            split_comment("620 = w  # Game"),
+            ("620 = w ", Some(" Game"))
+        );
         assert_eq!(split_comment("620 = A=x#y"), ("620 = A=x#y", None));
         assert_eq!(split_comment("# all"), ("# all", None));
         assert_eq!(shell_lines("a\nb\n\n"), vec!["a", "b"]);

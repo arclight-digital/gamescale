@@ -7,15 +7,39 @@ use std::cell::RefCell;
 const SCALES: [f64; 5] = [1.0, 1.25, 1.3333333730697632, 1.6666666269302368, 2.0];
 
 fn mode(id: &str, current: bool, preferred: bool) -> ModeInfo {
-    ModeInfo { id: id.into(), width: 2560, height: 1600, scales: SCALES.to_vec(), current, preferred }
+    ModeInfo {
+        id: id.into(),
+        width: 2560,
+        height: 1600,
+        scales: SCALES.to_vec(),
+        current,
+        preferred,
+    }
 }
 
 fn monitor(c: &str) -> MonitorInfo {
-    MonitorInfo { connector: c.into(), modes: vec![mode("2560x1600@60.000", true, true)] }
+    MonitorInfo {
+        connector: c.into(),
+        modes: vec![mode("2560x1600@60.000", true, true)],
+    }
 }
 
-fn logical(conns: &[&str], scale: f64, transform: u32, primary: bool, x: i32, y: i32) -> LogicalInfo {
-    LogicalInfo { x, y, scale, transform, primary, connectors: conns.iter().map(|s| s.to_string()).collect() }
+fn logical(
+    conns: &[&str],
+    scale: f64,
+    transform: u32,
+    primary: bool,
+    x: i32,
+    y: i32,
+) -> LogicalInfo {
+    LogicalInfo {
+        x,
+        y,
+        scale,
+        transform,
+        primary,
+        connectors: conns.iter().map(|s| s.to_string()).collect(),
+    }
 }
 
 fn lm(c: &str) -> LogicalInfo {
@@ -23,7 +47,13 @@ fn lm(c: &str) -> LogicalInfo {
 }
 
 fn reply(monitors: Vec<MonitorInfo>, logical: Vec<LogicalInfo>) -> CurrentState {
-    CurrentState { serial: 7, monitors, logical, layout_mode: Some(1), supports_changing_layout_mode: true }
+    CurrentState {
+        serial: 7,
+        monitors,
+        logical,
+        layout_mode: Some(1),
+        supports_changing_layout_mode: true,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,7 +72,11 @@ struct Fake {
 
 impl Fake {
     fn new(state: CurrentState) -> Fake {
-        Fake { state: Ok(state), reject_call: None, calls: RefCell::new(Vec::new()) }
+        Fake {
+            state: Ok(state),
+            reject_call: None,
+            calls: RefCell::new(Vec::new()),
+        }
     }
     fn methods(&self) -> Vec<u32> {
         self.calls.borrow().iter().map(|c| c.method).collect()
@@ -59,8 +93,19 @@ impl Bus for Fake {
     fn current_state(&self) -> Result<CurrentState, String> {
         self.state.clone()
     }
-    fn apply_config(&self, serial: u32, method: u32, logical: &[LogicalConfig], layout_mode: Option<u32>) -> Result<(), String> {
-        self.calls.borrow_mut().push(Call { serial, method, logical: logical.to_vec(), layout_mode });
+    fn apply_config(
+        &self,
+        serial: u32,
+        method: u32,
+        logical: &[LogicalConfig],
+        layout_mode: Option<u32>,
+    ) -> Result<(), String> {
+        self.calls.borrow_mut().push(Call {
+            serial,
+            method,
+            logical: logical.to_vec(),
+            layout_mode,
+        });
         if self.reject_call == Some(self.calls.borrow().len()) {
             return Err("mutter said no".into());
         }
@@ -95,7 +140,15 @@ fn two() -> Vec<MonitorInfo> {
 fn lines(ms: &[Monitor]) -> Vec<String> {
     ms.iter()
         .map(|m| {
-            format!("{}\t{}\t{}\t{}\t{}\t{}", m.conns, m.scale, if m.primary { "yes" } else { "no" }, m.x, m.y, m.transform)
+            format!(
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                m.conns,
+                m.scale,
+                if m.primary { "yes" } else { "no" },
+                m.x,
+                m.y,
+                m.transform
+            )
         })
         .collect()
 }
@@ -104,31 +157,71 @@ fn lines(ms: &[Monitor]) -> Vec<String> {
 
 #[test]
 fn detection() {
-    let f = Fake::new(reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)]));
-    assert_eq!(lines(&read_with(&f).unwrap()), ["eDP-1\t1.3333333730697632\tyes\t0\t0\tnormal"]);
+    let f = Fake::new(reply(
+        vec![monitor("eDP-1")],
+        vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)],
+    ));
+    assert_eq!(
+        lines(&read_with(&f).unwrap()),
+        ["eDP-1\t1.3333333730697632\tyes\t0\t0\tnormal"]
+    );
 
     let f = Fake::new(reply(
         vec![monitor("HDMI-A-1"), monitor("eDP-1")],
-        vec![logical(&["HDMI-A-1"], 1.5, 0, false, 1920, 0), logical(&["eDP-1"], 1.5, 0, true, 0, 0)],
+        vec![
+            logical(&["HDMI-A-1"], 1.5, 0, false, 1920, 0),
+            logical(&["eDP-1"], 1.5, 0, true, 0, 0),
+        ],
     ));
-    assert_eq!(lines(&read_with(&f).unwrap()), ["HDMI-A-1\t1.5\tno\t1920\t0\tnormal", "eDP-1\t1.5\tyes\t0\t0\tnormal"]);
+    assert_eq!(
+        lines(&read_with(&f).unwrap()),
+        [
+            "HDMI-A-1\t1.5\tno\t1920\t0\tnormal",
+            "eDP-1\t1.5\tyes\t0\t0\tnormal"
+        ]
+    );
 
-    let f = Fake::new(reply(two(), vec![logical(&["eDP-1", "HDMI-1"], 1.0, 0, true, 0, 0)]));
-    assert_eq!(lines(&read_with(&f).unwrap()), ["eDP-1,HDMI-1\t1.0\tyes\t0\t0\tnormal"]);
+    let f = Fake::new(reply(
+        two(),
+        vec![logical(&["eDP-1", "HDMI-1"], 1.0, 0, true, 0, 0)],
+    ));
+    assert_eq!(
+        lines(&read_with(&f).unwrap()),
+        ["eDP-1,HDMI-1\t1.0\tyes\t0\t0\tnormal"]
+    );
 
-    let f = Fake::new(reply(vec![monitor("DP-2")], vec![logical(&["DP-2"], 2.0, 0, false, -1920, -200)]));
-    assert_eq!(lines(&read_with(&f).unwrap()), ["DP-2\t2.0\tno\t-1920\t-200\tnormal"]);
+    let f = Fake::new(reply(
+        vec![monitor("DP-2")],
+        vec![logical(&["DP-2"], 2.0, 0, false, -1920, -200)],
+    ));
+    assert_eq!(
+        lines(&read_with(&f).unwrap()),
+        ["DP-2\t2.0\tno\t-1920\t-200\tnormal"]
+    );
 
     for (v, name) in TRANSFORM.iter().enumerate() {
-        let f = Fake::new(reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 1.0, v as u32, true, 0, 0)]));
-        assert_eq!(lines(&read_with(&f).unwrap()), [format!("eDP-1\t1.0\tyes\t0\t0\t{name}")]);
+        let f = Fake::new(reply(
+            vec![monitor("eDP-1")],
+            vec![logical(&["eDP-1"], 1.0, v as u32, true, 0, 0)],
+        ));
+        assert_eq!(
+            lines(&read_with(&f).unwrap()),
+            [format!("eDP-1\t1.0\tyes\t0\t0\t{name}")]
+        );
     }
     assert_eq!(TRANSFORM[6], "flipped-270");
 
-    let f = Fake::new(reply(two(), vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 99, false, 0, 0)]));
+    let f = Fake::new(reply(
+        two(),
+        vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 99, false, 0, 0)],
+    ));
     assert_eq!(read_with(&f).unwrap_err().code, 1);
 
-    let f = Fake { state: Err("no session bus".into()), reject_call: None, calls: RefCell::new(vec![]) };
+    let f = Fake {
+        state: Err("no session bus".into()),
+        reject_call: None,
+        calls: RefCell::new(vec![]),
+    };
     assert_eq!(read_with(&f).unwrap_err().code, 1);
 
     let f = Fake::new(reply(vec![monitor("eDP-1")], vec![]));
@@ -146,15 +239,28 @@ fn verify_gates_apply() {
 
     let mut f = Fake::new(reply(vec![monitor("eDP-1")], vec![lm("eDP-1")]));
     f.reject_call = Some(1);
-    assert_eq!(apply(&f, &["eDP-1;1;yes;0;0;normal"], false).unwrap_err().code, 2);
+    assert_eq!(
+        apply(&f, &["eDP-1;1;yes;0;0;normal"], false)
+            .unwrap_err()
+            .code,
+        2
+    );
     assert_eq!(f.methods(), [VERIFY]);
 
     let f = Fake::new(reply(vec![monitor("eDP-1")], vec![lm("eDP-1")]));
     apply_with(&f, &[rec("eDP-1;1;yes;0;0;normal")], false, true).unwrap();
     assert_eq!(f.methods(), [VERIFY]);
 
-    let f = Fake::new(reply(two(), vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 1920, 0)]));
-    apply(&f, &["eDP-1;1;yes;0;0;normal", "HDMI-1;1;no;1920;0;normal"], true).unwrap();
+    let f = Fake::new(reply(
+        two(),
+        vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 1920, 0)],
+    ));
+    apply(
+        &f,
+        &["eDP-1;1;yes;0;0;normal", "HDMI-1;1;no;1920;0;normal"],
+        true,
+    )
+    .unwrap();
     let calls = f.calls.borrow();
     assert_eq!(calls[0].logical, calls[1].logical);
     assert_eq!(calls[0].layout_mode, calls[1].layout_mode);
@@ -162,34 +268,85 @@ fn verify_gates_apply() {
 
 #[test]
 fn payload() {
-    let mut state = reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)]);
+    let mut state = reply(
+        vec![monitor("eDP-1")],
+        vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)],
+    );
     state.serial = 41;
     let f = Fake::new(state);
     apply(&f, &["eDP-1;1;yes;0;0;normal"], true).unwrap();
-    assert_eq!(f.calls.borrow().iter().map(|c| c.serial).collect::<Vec<_>>(), [41, 41]);
+    assert_eq!(
+        f.calls
+            .borrow()
+            .iter()
+            .map(|c| c.serial)
+            .collect::<Vec<_>>(),
+        [41, 41]
+    );
     assert_eq!(
         f.last(),
-        [LogicalConfig { x: 0, y: 0, scale: 1.0, transform: 0, primary: true, monitors: vec![("eDP-1".into(), "2560x1600@60.000".into())] }]
+        [LogicalConfig {
+            x: 0,
+            y: 0,
+            scale: 1.0,
+            transform: 0,
+            primary: true,
+            monitors: vec![("eDP-1".into(), "2560x1600@60.000".into())]
+        }]
     );
 }
 
 #[test]
 fn packing() {
-    let st = || reply(two(), vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 1920, 0)]);
+    let st = || {
+        reply(
+            two(),
+            vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 1920, 0)],
+        )
+    };
     let f = Fake::new(st());
-    apply(&f, &["eDP-1;1;yes;0;0;normal", "HDMI-1;1;no;1920;0;normal"], true).unwrap();
+    apply(
+        &f,
+        &["eDP-1;1;yes;0;0;normal", "HDMI-1;1;no;1920;0;normal"],
+        true,
+    )
+    .unwrap();
     assert_eq!(f.xy(), [(0, 0), (2560, 0)]);
 
     let f = Fake::new(st());
-    apply(&f, &["HDMI-1;1;no;1920;0;normal", "eDP-1;1;yes;0;0;normal"], true).unwrap();
-    assert_eq!(f.last().iter().map(|l| (l.monitors[0].0.as_str(), l.x)).collect::<Vec<_>>(), [("eDP-1", 0), ("HDMI-1", 2560)]);
+    apply(
+        &f,
+        &["HDMI-1;1;no;1920;0;normal", "eDP-1;1;yes;0;0;normal"],
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        f.last()
+            .iter()
+            .map(|l| (l.monitors[0].0.as_str(), l.x))
+            .collect::<Vec<_>>(),
+        [("eDP-1", 0), ("HDMI-1", 2560)]
+    );
 
     let f = Fake::new(st());
-    apply(&f, &["eDP-1;1;yes;0;0;normal", "HDMI-1;1;no;0;1200;normal"], true).unwrap();
+    apply(
+        &f,
+        &["eDP-1;1;yes;0;0;normal", "HDMI-1;1;no;0;1200;normal"],
+        true,
+    )
+    .unwrap();
     assert_eq!(f.xy(), [(0, 0), (0, 1600)]);
 
     let f = Fake::new(st());
-    apply(&f, &["eDP-1;1.3333333730697632;yes;0;0;normal", "HDMI-1;1.3333333730697632;no;1920;0;normal"], true).unwrap();
+    apply(
+        &f,
+        &[
+            "eDP-1;1.3333333730697632;yes;0;0;normal",
+            "HDMI-1;1.3333333730697632;no;1920;0;normal",
+        ],
+        true,
+    )
+    .unwrap();
     assert_eq!(f.xy(), [(0, 0), (1920, 0)]);
 
     for (name, expect) in [
@@ -203,38 +360,93 @@ fn packing() {
         ("flipped-180", 1600),
     ] {
         let f = Fake::new(st());
-        apply(&f, &[&format!("eDP-1;1;yes;0;0;{name}"), "HDMI-1;1;no;1920;0;normal"], true).unwrap();
+        apply(
+            &f,
+            &[
+                &format!("eDP-1;1;yes;0;0;{name}"),
+                "HDMI-1;1;no;1920;0;normal",
+            ],
+            true,
+        )
+        .unwrap();
         assert_eq!(f.last()[1].x, expect, "{name}");
     }
 }
 
 #[test]
 fn round_trip_details() {
-    let f = Fake::new(reply(two(), vec![logical(&["eDP-1", "HDMI-1"], 1.0, 0, true, 0, 0)]));
+    let f = Fake::new(reply(
+        two(),
+        vec![logical(&["eDP-1", "HDMI-1"], 1.0, 0, true, 0, 0)],
+    ));
     apply(&f, &["eDP-1,HDMI-1;1;yes;0;0;normal"], false).unwrap();
-    assert_eq!(f.last()[0].monitors.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["eDP-1", "HDMI-1"]);
+    assert_eq!(
+        f.last()[0]
+            .monitors
+            .iter()
+            .map(|m| m.0.as_str())
+            .collect::<Vec<_>>(),
+        ["eDP-1", "HDMI-1"]
+    );
 
-    let f = Fake::new(reply(two(), vec![logical(&["eDP-1"], 1.0, 0, false, 0, 0), logical(&["HDMI-1"], 1.0, 0, true, 1920, 0)]));
-    apply(&f, &["eDP-1;1;no;0;0;normal", "HDMI-1;1;yes;1920;0;270"], false).unwrap();
-    assert_eq!(f.last().iter().map(|l| (l.primary, l.transform)).collect::<Vec<_>>(), [(false, 0), (true, 3)]);
+    let f = Fake::new(reply(
+        two(),
+        vec![
+            logical(&["eDP-1"], 1.0, 0, false, 0, 0),
+            logical(&["HDMI-1"], 1.0, 0, true, 1920, 0),
+        ],
+    ));
+    apply(
+        &f,
+        &["eDP-1;1;no;0;0;normal", "HDMI-1;1;yes;1920;0;270"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        f.last()
+            .iter()
+            .map(|l| (l.primary, l.transform))
+            .collect::<Vec<_>>(),
+        [(false, 0), (true, 3)]
+    );
 
-    let f = Fake::new(reply(two(), vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 0, 0)]));
-    apply(&f, &["eDP-1;1.3333333730697632;yes;0;0;normal", "HDMI-1;1.3333333730697632;no;1440;220;normal"], false).unwrap();
+    let f = Fake::new(reply(
+        two(),
+        vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 0, 0)],
+    ));
+    apply(
+        &f,
+        &[
+            "eDP-1;1.3333333730697632;yes;0;0;normal",
+            "HDMI-1;1.3333333730697632;no;1440;220;normal",
+        ],
+        false,
+    )
+    .unwrap();
     assert_eq!(f.xy(), [(0, 0), (1440, 220)]);
-    assert_eq!(f.last().iter().map(|l| l.scale).collect::<Vec<_>>(), [1.3333333730697632; 2]);
+    assert_eq!(
+        f.last().iter().map(|l| l.scale).collect::<Vec<_>>(),
+        [1.3333333730697632; 2]
+    );
 }
 
 #[test]
 fn mode_selection() {
     let m = MonitorInfo {
         connector: "eDP-1".into(),
-        modes: vec![mode("2560x1600@240.000", false, true), mode("2560x1600@60.000", true, false)],
+        modes: vec![
+            mode("2560x1600@240.000", false, true),
+            mode("2560x1600@60.000", true, false),
+        ],
     };
     let f = Fake::new(reply(vec![m], vec![lm("eDP-1")]));
     apply(&f, &["eDP-1;1;yes;0;0;normal"], false).unwrap();
     assert_eq!(f.last()[0].monitors[0].1, "2560x1600@60.000");
 
-    let m = MonitorInfo { connector: "eDP-1".into(), modes: vec![mode("2560x1600@60.000", false, true)] };
+    let m = MonitorInfo {
+        connector: "eDP-1".into(),
+        modes: vec![mode("2560x1600@60.000", false, true)],
+    };
     let f = Fake::new(reply(vec![m], vec![lm("eDP-1")]));
     apply(&f, &["eDP-1;1;yes;0;0;normal"], false).unwrap();
     assert_eq!(f.last()[0].monitors[0].1, "2560x1600@60.000");
@@ -260,16 +472,33 @@ fn refusals() {
     }
     let f = Fake::new(one());
     assert_eq!(apply(&f, &[], false).unwrap_err().code, 1);
-    let f = Fake { state: Err("no bus".into()), reject_call: None, calls: RefCell::new(vec![]) };
-    assert_eq!(apply(&f, &["eDP-1;1;yes;0;0;normal"], false).unwrap_err().code, 1);
+    let f = Fake {
+        state: Err("no bus".into()),
+        reject_call: None,
+        calls: RefCell::new(vec![]),
+    };
+    assert_eq!(
+        apply(&f, &["eDP-1;1;yes;0;0;normal"], false)
+            .unwrap_err()
+            .code,
+        1
+    );
 }
 
 #[test]
 fn layout_mode() {
-    let mut st = reply(two(), vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 1920, 0)]);
+    let mut st = reply(
+        two(),
+        vec![lm("eDP-1"), logical(&["HDMI-1"], 1.0, 0, false, 1920, 0)],
+    );
     st.layout_mode = Some(2);
     let f = Fake::new(st);
-    apply(&f, &["eDP-1;2;yes;0;0;normal", "HDMI-1;2;no;1920;0;normal"], true).unwrap();
+    apply(
+        &f,
+        &["eDP-1;2;yes;0;0;normal", "HDMI-1;2;no;1920;0;normal"],
+        true,
+    )
+    .unwrap();
     assert_eq!(f.xy(), [(0, 0), (2560, 0)]);
     assert_eq!(f.calls.borrow().last().unwrap().layout_mode, Some(2));
 
@@ -288,26 +517,41 @@ fn hold() {
     assert!(!hold_with(&f, 1.0).unwrap());
     assert!(f.calls.borrow().is_empty());
 
-    let f = Fake::new(reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)]));
+    let f = Fake::new(reply(
+        vec![monitor("eDP-1")],
+        vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)],
+    ));
     assert!(hold_with(&f, 1.0).unwrap());
     assert_eq!(f.methods(), [VERIFY, TEMPORARY]);
     assert_eq!(f.last()[0].scale, 1.0);
 
-    let f = Fake::new(reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)]));
+    let f = Fake::new(reply(
+        vec![monitor("eDP-1")],
+        vec![logical(&["eDP-1"], 1.3333333730697632, 0, true, 0, 0)],
+    ));
     assert!(!hold_with(&f, 1.33).unwrap());
 
     let f = Fake::new(reply(
         two(),
-        vec![logical(&["eDP-1"], 2.0, 1, false, 0, 0), logical(&["HDMI-1"], 2.0, 0, true, 960, 0)],
+        vec![
+            logical(&["eDP-1"], 2.0, 1, false, 0, 0),
+            logical(&["HDMI-1"], 2.0, 0, true, 960, 0),
+        ],
     ));
     assert!(hold_with(&f, 1.0).unwrap());
     let sent = f.last();
     assert_eq!(sent.iter().map(|l| l.scale).collect::<Vec<_>>(), [1.0, 1.0]);
     assert_eq!(sent[0].transform, 1);
-    assert_eq!(sent.iter().map(|l| l.primary).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(
+        sent.iter().map(|l| l.primary).collect::<Vec<_>>(),
+        [false, true]
+    );
     assert_eq!(f.xy(), [(0, 0), (1600, 0)]);
 
-    let f = Fake::new(reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 2.0, 0, true, 0, 0)]));
+    let f = Fake::new(reply(
+        vec![monitor("eDP-1")],
+        vec![logical(&["eDP-1"], 2.0, 0, true, 0, 0)],
+    ));
     assert_eq!(hold_with(&f, 3.7).unwrap_err().code, 2);
     assert!(f.calls.borrow().is_empty());
 }
@@ -339,7 +583,10 @@ fn keeper_stands_down() {
         std::fs::remove_file(r2).unwrap();
     });
     let took = keep(&run, "4242-77");
-    assert!(took >= Duration::from_millis(500) && took < Duration::from_secs(2), "{took:?}");
+    assert!(
+        took >= Duration::from_millis(500) && took < Duration::from_secs(2),
+        "{took:?}"
+    );
 
     std::fs::write(&run, "someone-else\n").unwrap();
     assert!(keep(&run, "4242-77") < Duration::from_millis(400));
@@ -367,7 +614,13 @@ fn keeper_reasserts_after_a_signal() {
         fn current_state(&self) -> Result<CurrentState, String> {
             self.inner.current_state()
         }
-        fn apply_config(&self, s: u32, m: u32, l: &[LogicalConfig], lm: Option<u32>) -> Result<(), String> {
+        fn apply_config(
+            &self,
+            s: u32,
+            m: u32,
+            l: &[LogicalConfig],
+            lm: Option<u32>,
+        ) -> Result<(), String> {
             self.inner.apply_config(s, m, l, lm)
         }
         fn monitors_changed(&self) -> Option<mpsc::Receiver<()>> {
@@ -376,7 +629,10 @@ fn keeper_reasserts_after_a_signal() {
     }
     let (tx, rx) = mpsc::channel();
     let bus = Moved {
-        inner: Fake::new(reply(vec![monitor("eDP-1")], vec![logical(&["eDP-1"], 2.0, 0, true, 0, 0)])),
+        inner: Fake::new(reply(
+            vec![monitor("eDP-1")],
+            vec![logical(&["eDP-1"], 2.0, 0, true, 0, 0)],
+        )),
         tx: RefCell::new(Some(tx)),
         rx: RefCell::new(Some(rx)),
     };

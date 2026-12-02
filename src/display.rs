@@ -23,8 +23,16 @@ use crate::util::{log, py_repr, warn};
 /// gdctl's numeric -> CLI spelling. gdctl 50.5 has 6 and 7 backwards (mutter's
 /// enum is 6 = flipped-180, 7 = flipped-270), but state files already store
 /// these names, so the spelling stays. Only the numbers reach mutter.
-const TRANSFORM: [&str; 8] =
-    ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-270", "flipped-180"];
+const TRANSFORM: [&str; 8] = [
+    "normal",
+    "90",
+    "180",
+    "270",
+    "flipped",
+    "flipped-90",
+    "flipped-270",
+    "flipped-180",
+];
 
 pub fn transform_name(value: u32) -> Option<&'static str> {
     TRANSFORM.get(value as usize).copied()
@@ -56,7 +64,10 @@ pub struct Fail {
 }
 
 fn fail<T>(msg: impl Into<String>, code: i32) -> Result<T, Fail> {
-    Err(Fail { code, msg: msg.into() })
+    Err(Fail {
+        code,
+        msg: msg.into(),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -142,7 +153,11 @@ fn modes_by_connector(monitors: &[MonitorInfo]) -> HashMap<String, ModeChoice> {
         if let Some(mode) = current.or(preferred) {
             found.insert(
                 m.connector.clone(),
-                ModeChoice { id: mode.id.clone(), size: (mode.width, mode.height), scales: mode.scales.clone() },
+                ModeChoice {
+                    id: mode.id.clone(),
+                    size: (mode.width, mode.height),
+                    scales: mode.scales.clone(),
+                },
             );
         }
     }
@@ -166,7 +181,10 @@ fn parse_record(m: &Monitor) -> Result<Rec, Fail> {
         code: 1,
         msg: format!("unknown transform {:?}", m.transform),
     })?;
-    let malformed = || Fail { code: 1, msg: format!("malformed record {text:?}") };
+    let malformed = || Fail {
+        code: 1,
+        msg: format!("malformed record {text:?}"),
+    };
     Ok(Rec {
         connectors: m.conns.split(',').map(String::from).collect(),
         scale: m.scale.parse().map_err(|_| malformed())?,
@@ -190,10 +208,17 @@ fn snap_scale(scale: f64, supported: &[f64], quiet: bool) -> Result<f64, Fail> {
         }
     }
     let Some((best, _)) = best else {
-        return fail(format!("scale {} is not supported by this monitor", py_repr(scale)), 2);
+        return fail(
+            format!("scale {} is not supported by this monitor", py_repr(scale)),
+            2,
+        );
     };
     if best != scale && !quiet {
-        log(format!("scale {} -> {}, the nearest supported", py_repr(scale), py_repr(best)));
+        log(format!(
+            "scale {} -> {}, the nearest supported",
+            py_repr(scale),
+            py_repr(best)
+        ));
     }
     Ok(best)
 }
@@ -259,7 +284,11 @@ fn apply_recs(
             scale: r.scale,
             transform: r.transform,
             primary: r.primary,
-            monitors: r.connectors.iter().map(|c| (c.clone(), modes[c].id.clone())).collect(),
+            monitors: r
+                .connectors
+                .iter()
+                .map(|c| (c.clone(), modes[c].id.clone()))
+                .collect(),
         })
         .collect();
     let props = state.supports_changing_layout_mode.then_some(layout_mode);
@@ -269,7 +298,9 @@ fn apply_recs(
 }
 
 pub fn read_with(bus: &dyn Bus) -> Result<Vec<Monitor>, Fail> {
-    let state = bus.current_state().or_else(|e| fail(format!("cannot read display state: {e}"), 1))?;
+    let state = bus
+        .current_state()
+        .or_else(|e| fail(format!("cannot read display state: {e}"), 1))?;
     state
         .logical
         .iter()
@@ -291,12 +322,22 @@ pub fn read_with(bus: &dyn Bus) -> Result<Vec<Monitor>, Fail> {
 }
 
 /// Verify first either way, so nothing moves on a config mutter refuses.
-pub fn apply_with(bus: &dyn Bus, records: &[Monitor], pack_layout: bool, verify_only: bool) -> Result<(), Fail> {
-    let recs = records.iter().map(parse_record).collect::<Result<Vec<_>, _>>()?;
+pub fn apply_with(
+    bus: &dyn Bus,
+    records: &[Monitor],
+    pack_layout: bool,
+    verify_only: bool,
+) -> Result<(), Fail> {
+    let recs = records
+        .iter()
+        .map(parse_record)
+        .collect::<Result<Vec<_>, _>>()?;
     if recs.is_empty() {
         return fail("nothing to apply", 1);
     }
-    let state = bus.current_state().or_else(|e| fail(format!("cannot read display state: {e}"), 1))?;
+    let state = bus
+        .current_state()
+        .or_else(|e| fail(format!("cannot read display state: {e}"), 1))?;
     apply_recs(bus, &state, recs.clone(), VERIFY, pack_layout)?;
     if !verify_only {
         apply_recs(bus, &state, recs, TEMPORARY, pack_layout)?;
@@ -311,7 +352,9 @@ pub fn apply_with(bus: &dyn Bus, records: &[Monitor], pack_layout: bool, verify_
 /// VT switch) silently restores the scale the session started with, while the
 /// font and cursor compensation survives in gsettings.
 pub fn hold_with(bus: &dyn Bus, scale: f64) -> Result<bool, Fail> {
-    let state = bus.current_state().or_else(|e| fail(format!("cannot read display state: {e}"), 1))?;
+    let state = bus
+        .current_state()
+        .or_else(|e| fail(format!("cannot read display state: {e}"), 1))?;
     // Against the scale mutter would snap to, not the one asked for: comparing
     // against the request would call an exactly-applied layout "moved" on
     // every signal, and each re-assert emits another one.
@@ -469,7 +512,11 @@ mod dbus {
         fn current_state(&self) -> Result<CurrentState, String> {
             let (serial, monitors, logical, props): StateT = self
                 .proxy
-                .call_with_flags("GetCurrentState", zbus::proxy::MethodFlags::NoAutoStart.into(), &())
+                .call_with_flags(
+                    "GetCurrentState",
+                    zbus::proxy::MethodFlags::NoAutoStart.into(),
+                    &(),
+                )
                 .map_err(|e| e.to_string())?
                 .ok_or("no reply")?;
             Ok(CurrentState {
@@ -527,7 +574,10 @@ mod dbus {
                         l.scale,
                         l.transform,
                         l.primary,
-                        l.monitors.iter().map(|(c, m)| (c.clone(), m.clone(), HashMap::new())).collect(),
+                        l.monitors
+                            .iter()
+                            .map(|(c, m)| (c.clone(), m.clone(), HashMap::new()))
+                            .collect(),
                     )
                 })
                 .collect();
@@ -605,7 +655,10 @@ impl Display {
                 let out = Self::external(cmd, &["read".into()], false)
                     .stdout(Stdio::piped())
                     .output()
-                    .map_err(|e| Fail { code: 1, msg: e.to_string() })?;
+                    .map_err(|e| Fail {
+                        code: 1,
+                        msg: e.to_string(),
+                    })?;
                 if !out.status.success() {
                     return fail("display program failed", out.status.code().unwrap_or(1));
                 }
@@ -650,7 +703,10 @@ impl Display {
                 args.extend(records.iter().map(Monitor::record));
                 let status = Self::external(cmd, &args, true)
                     .status()
-                    .map_err(|e| Fail { code: 1, msg: e.to_string() })?;
+                    .map_err(|e| Fail {
+                        code: 1,
+                        msg: e.to_string(),
+                    })?;
                 if status.success() {
                     Ok(())
                 } else {
@@ -674,7 +730,12 @@ impl Display {
                 }
             }
             Display::External(cmd) => {
-                let args = ["watch".into(), scale.into(), run_file.display().to_string(), run_id.into()];
+                let args = [
+                    "watch".into(),
+                    scale.into(),
+                    run_file.display().to_string(),
+                    run_id.into(),
+                ];
                 let _ = Self::external(cmd, &args, false).status();
             }
         }

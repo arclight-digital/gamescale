@@ -80,8 +80,14 @@ pub fn drain(fd: RawFd) -> Vec<libc::c_int> {
 /// Waits until one of `fds` is readable (or hung up). Returns which, or None
 /// on a timeout. EINTR is retried: the pipe is in the set.
 pub fn poll_in(fds: &[RawFd], timeout_ms: i32) -> Option<usize> {
-    let mut pfds: Vec<libc::pollfd> =
-        fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+    let mut pfds: Vec<libc::pollfd> = fds
+        .iter()
+        .map(|&fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        })
+        .collect();
     loop {
         // SAFETY: pfds is a valid array of pollfd.
         let r = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout_ms) };

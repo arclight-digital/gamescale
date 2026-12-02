@@ -45,7 +45,11 @@ impl Link {
                 let s = connect_timeout(path)?;
                 let fd = OwnedFd::from(s);
                 let dup = fd.try_clone()?;
-                Ok(Link { to_broker: fd, from_broker: dup, _spawned: None })
+                Ok(Link {
+                    to_broker: fd,
+                    from_broker: dup,
+                    _spawned: None,
+                })
             }
             Via::Spawn(host_self) => {
                 let mut child = Command::new("flatpak-spawn")
@@ -57,7 +61,11 @@ impl Link {
                     .spawn()?;
                 let to = OwnedFd::from(child.stdin.take().expect("piped"));
                 let from = OwnedFd::from(child.stdout.take().expect("piped"));
-                Ok(Link { to_broker: to, from_broker: from, _spawned: Some(child) })
+                Ok(Link {
+                    to_broker: to,
+                    from_broker: from,
+                    _spawned: Some(child),
+                })
             }
         }
     }
@@ -102,7 +110,8 @@ fn connect_timeout(path: &std::path::Path) -> io::Result<UnixStream> {
 /// `gamescale/1 ping`: the broker's answer, or why there was none.
 pub fn ping(via: &Via) -> Result<String, String> {
     let link = Link::open(via).map_err(|e| format!("unreachable: {}", crate::strerror(&e)))?;
-    link.send("gamescale/1 ping").map_err(|e| format!("unreachable: {}", crate::strerror(&e)))?;
+    link.send("gamescale/1 ping")
+        .map_err(|e| format!("unreachable: {}", crate::strerror(&e)))?;
     let reply = link.recv(Some(CONNECT_TIMEOUT)).unwrap_or_default();
     if reply.starts_with("pong ") {
         Ok(reply)
@@ -119,7 +128,10 @@ pub fn start(via: &Via, request: &str, argv: &[String]) -> ! {
         Ok(l) => l,
         Err(e) => unmodified(
             argv,
-            Some(&format!("cannot reach the gamescale broker ({}); launching unmodified", crate::strerror(&e))),
+            Some(&format!(
+                "cannot reach the gamescale broker ({}); launching unmodified",
+                crate::strerror(&e)
+            )),
         ),
     };
     let reply = link.recv(Some(CONNECT_TIMEOUT)).unwrap_or_default();
@@ -131,7 +143,10 @@ pub fn start(via: &Via, request: &str, argv: &[String]) -> ! {
         if let Some(why) = reply.strip_prefix("no ") {
             unmodified(argv, Some(why));
         }
-        unmodified(argv, Some("the gamescale broker gave no answer; launching unmodified"));
+        unmodified(
+            argv,
+            Some("the gamescale broker gave no answer; launching unmodified"),
+        );
     }
 
     let sigfd = signals::catch().ok();
@@ -163,7 +178,11 @@ pub fn start(via: &Via, request: &str, argv: &[String]) -> ! {
     if answer != "restored" {
         warn(format!(
             "the broker did not confirm the restore ({})",
-            if answer.is_empty() { "no answer" } else { &answer }
+            if answer.is_empty() {
+                "no answer"
+            } else {
+                &answer
+            }
         ));
     }
     drop(link);

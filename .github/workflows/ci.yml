@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, rust]
     tags-ignore: ['**']
   pull_request:
   workflow_dispatch:
@@ -11,12 +11,11 @@ permissions:
   contents: read
 
 jobs:
-  # shellcheck at its strictest severity, with nothing suppressed globally. The
-  # two disables in the tree are line-scoped and explain themselves.
+  # shellcheck at its strictest severity, with nothing suppressed globally, and
+  # rustfmt and clippy with warnings as errors.
   #
-  # No shfmt: the source is hand-aligned into columns in several places
-  # (mode tables, doctor checks, the awk parser) and a formatter would flatten
-  # that. Alignment here is load-bearing for reading it, so it isn't delegated.
+  # No shfmt: the shell is hand-aligned into columns in several places and a
+  # formatter would flatten that.
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -24,32 +23,37 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --version
-          shellcheck -S style gamescale.sh install.sh test/*.sh
+          shellcheck -S style install.sh test/*.sh
       - name: syntax check every script
         run: |
-          bash -n gamescale.sh
           sh -n install.sh
           for t in test/*.sh; do bash -n "$t"; done
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
 
   test:
     runs-on: ubuntu-latest
     steps:
+      # Full history: the broker suite runs the last bash release, from its
+      # tag, against this one.
       - uses: actions/checkout@v7
-      # The suites stub gdctl, gsettings and systemd-run on PATH; no display,
-      # no GNOME, no flatpak involved. flock/setsid/pkill are the only real
-      # dependencies, and the watchdog suite skips itself without them.
-      # python3-gi is what the detection reader needs. It is the same dependency
-      # gdctl has, so on a GNOME system it is never a separate install; here it
-      # is, because a CI runner has no GNOME.
+        with:
+          fetch-depth: 0
+      # The suites stub gsettings, systemd-run and the display on PATH; no
+      # display, no GNOME, no flatpak involved. flock/setsid/pkill are the only
+      # real dependencies, and python3 runs the broker suite's socket activator.
       - name: dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            util-linux procps python3-gi gir1.2-glib-2.0
-      - name: monitor detection
-        run: ./test/detect_test.py
-      - name: applying
-        run: ./test/apply_test.py
+          sudo apt-get install -y --no-install-recommends util-linux procps python3
+      # The display logic against a fake mutter, the parsers, and the files a
+      # sandbox can plant.
+      - name: unit tests
+        run: cargo test
+      - name: build
+        run: cargo build
       - name: state format and generated configuration
         run: ./test/state_test.sh
         timeout-minutes: 4
@@ -63,7 +67,8 @@ jobs:
         timeout-minutes: 3
       # The broker is where a sandboxed launcher's request becomes something
       # done in your session. Hostile requests and planted files are asserted
-      # here, and the sandbox's side runs end to end over a real socket.
+      # here, the sandbox's side runs end to end over a real socket, and the
+      # last bash release is run against this one both ways round.
       - name: broker
         run: ./test/broker_test.sh
         timeout-minutes: 3
@@ -84,12 +89,14 @@ jobs:
         timeout-minutes: 1
       # install.sh was linted but never run, which is how a broken --help and a
       # checksum bypass both shipped. These exercise it without touching the
-      # system: no launcher grants, no unit, nothing installed.
+      # system: no launcher grants, no unit, nothing installed. From a checkout
+      # it installs the release build, so there has to be one.
       - name: installer smoke test
         env:
           GAMESCALE_NO_FLATPAK: '1'
           GAMESCALE_NO_UNIT: '1'
         run: |
+          cargo build --release
           ./install.sh --dry-run
           ./install.sh --uninstall --dry-run
           ./install.sh --help | grep -q GAMESCALE_NO_VERIFY
@@ -97,23 +104,23 @@ jobs:
           # then — every path that reads the script itself has to cope.
           cat install.sh | sh -s -- --help | grep -q GAMESCALE_NO_VERIFY
 
-  # The installed script is the only record of which release it came from, so a
-  # tag whose VERSION disagrees with it would be unfalsifiable in a bug report.
-  # Checked on every run, not just at release, so it can't drift unnoticed.
+  # The installed binary is the only record of which release it came from, so
+  # a tag whose version disagrees with it would be unfalsifiable in a bug
+  # report. Checked on every run, not just at release, so it can't drift.
   version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: VERSION is present and well-formed
+      - name: version is present and well-formed
         run: |
-          v=$(sed -n 's/^readonly VERSION="\(.*\)"$/\1/p' gamescale.sh)
-          [ -n "$v" ] || { echo "no VERSION in gamescale.sh"; exit 1; }
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          [ -n "$v" ] || { echo "no version in Cargo.toml"; exit 1; }
           echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            || { echo "VERSION '$v' is not x.y.z"; exit 1; }
+            || { echo "version '$v' is not x.y.z"; exit 1; }
           ext=$(sed -n 's/^ *"version-name": "\(.*\)",$/\1/p' extension/metadata.json)
           [ "$ext" = "$v" ] \
             || { echo "extension version-name '$ext', expected '$v'"; exit 1; }
-          reported=$(bash gamescale.sh --version)
+          reported=$(cargo run -q -- --version)
           [ "$reported" = "gamescale $v" ] \
             || { echo "--version said '$reported', expected 'gamescale $v'"; exit 1; }
-          echo "VERSION $v"
+          echo "version $v"

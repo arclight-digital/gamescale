@@ -40,7 +40,9 @@ fn mktemp_beside(path: &Path) -> io::Result<(PathBuf, File)> {
 /// or the whole new one.
 pub fn write_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let (tmp, mut file) = mktemp_beside(path)?;
-    let result = file.write_all(contents).and_then(|_| fs::rename(&tmp, path));
+    let result = file
+        .write_all(contents)
+        .and_then(|_| fs::rename(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -111,13 +113,19 @@ pub fn open_lock(path: &Path) -> io::Result<OwnedFd> {
         }
         _ => {}
     }
-    let file = OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC).open(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(path)?;
     Ok(OwnedFd::from(file))
 }
 
 /// `mv -fT`: a directory in the way is an error, not a destination.
 fn rename_no_dir(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(to).map(|m| m.is_dir()).unwrap_or(false) {
+    if fs::symlink_metadata(to)
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+    {
         return Err(io::Error::from(io::ErrorKind::IsADirectory));
     }
     fs::rename(from, to)
@@ -194,7 +202,10 @@ mod tests {
         write_file(&d.join("state"), b"new").unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
         assert!(fs::symlink_metadata(d.join("state")).unwrap().is_file());
-        assert_eq!(fs::metadata(d.join("state")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(d.join("state")).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
         fs::remove_dir_all(&d).unwrap();
     }

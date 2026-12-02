@@ -16,12 +16,12 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::Ctx;
 use crate::broker::{Conn, Ended};
 use crate::fsx;
 use crate::signals;
-use crate::state::{format_state, parse_state, Monitor};
+use crate::state::{Monitor, format_state, parse_state};
 use crate::util::{awk_num, fmt_g, log, warn};
-use crate::Ctx;
 
 pub const IFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 
@@ -31,7 +31,11 @@ pub fn get_setting(key: &str) -> String {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').replace('\'', ""))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .replace('\'', "")
+        })
         .unwrap_or_default()
 }
 
@@ -75,13 +79,19 @@ impl Ctx {
     fn state_write(&self, text: &str, cursor: &str, run: &str, monitors: &[Monitor]) -> bool {
         self.paths.ensure_dir();
         fsx::write_file(&self.paths.run, format!("{run}\n").as_bytes()).is_ok()
-            && fsx::write_file(&self.paths.state, format_state(text, cursor, monitors).as_bytes()).is_ok()
+            && fsx::write_file(
+                &self.paths.state,
+                format_state(text, cursor, monitors).as_bytes(),
+            )
+            .is_ok()
     }
 
     /// Drops saved monitors that aren't connected any more: an unplugged
     /// display would otherwise make the saved layout unreplayable forever.
     fn restore_survivors(&self, saved: &[Monitor]) -> bool {
-        let Some(now) = self.detect() else { return false };
+        let Some(now) = self.detect() else {
+            return false;
+        };
         let present: Vec<&str> = now.iter().flat_map(|m| m.conns.split(',')).collect();
         let mut kept = Vec::new();
         for m in saved {
@@ -99,7 +109,10 @@ impl Ctx {
                 })
                 .collect();
             if !conns.is_empty() {
-                kept.push(Monitor { conns: conns.join(","), ..m.clone() });
+                kept.push(Monitor {
+                    conns: conns.join(","),
+                    ..m.clone()
+                });
             }
         }
         if kept.is_empty() {
@@ -119,9 +132,14 @@ impl Ctx {
         if !self.state_exists() {
             return false;
         }
-        let saved = fsx::read_file(&self.paths.state).ok().and_then(|b| parse_state(&b));
+        let saved = fsx::read_file(&self.paths.state)
+            .ok()
+            .and_then(|b| parse_state(&b));
         let Some(saved) = saved else {
-            warn(format!("state at {} is malformed — refusing to replay it", self.paths.state.display()));
+            warn(format!(
+                "state at {} is malformed — refusing to replay it",
+                self.paths.state.display()
+            ));
             warn("recover by hand in Settings > Displays, or with gdctl if you");
             warn("have it:  gdctl set --logical-monitor --primary \\");
             warn("              --monitor <connector> --scale <scale>");
@@ -239,20 +257,29 @@ pub fn run(ctx: &Ctx, ask: &Ask, side: Side) -> ! {
         }
     }
 
-    let Some(monitors) = ctx.detect() else { side.give_up("could not determine monitor/scale") };
+    let Some(monitors) = ctx.detect() else {
+        side.give_up("could not determine monitor/scale")
+    };
 
     // "Already done" means ALL of them: XWayland's factor only drops to 1 once
     // every logical monitor is at 1x.
     if monitors.iter().all(|m| feq(&m.scale, &ask.scale)) {
-        log(format!("every monitor already at {}, nothing to do", ask.scale));
+        log(format!(
+            "every monitor already at {}, nothing to do",
+            ask.scale
+        ));
         drop(lock);
         side.hand_off("ok unchanged");
     }
 
     let primary = monitors.iter().position(|m| m.primary).unwrap_or(0);
     let orig_scale = monitors[primary].scale.clone();
-    let orig_text = Some(get_setting("text-scaling-factor")).filter(|s| !s.is_empty()).unwrap_or("1.0".into());
-    let orig_cursor = Some(get_setting("cursor-size")).filter(|s| !s.is_empty()).unwrap_or("24".into());
+    let orig_text = Some(get_setting("text-scaling-factor"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or("1.0".into());
+    let orig_cursor = Some(get_setting("cursor-size"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or("24".into());
 
     // The one write whose failure would strand you: the display is about to
     // move, and this file is the only record of where it was.
@@ -294,7 +321,10 @@ pub fn run(ctx: &Ctx, ask: &Ask, side: Side) -> ! {
                 monitors.len()
             )
         } else {
-            format!("could not apply the {}x layout; launching unmodified", ask.scale)
+            format!(
+                "could not apply the {}x layout; launching unmodified",
+                ask.scale
+            )
         };
         warn(&why);
         signals::release();
@@ -311,7 +341,11 @@ pub fn run(ctx: &Ctx, ask: &Ask, side: Side) -> ! {
         let ratio = fmt_g(awk_num(&orig_scale) / awk_num(&ask.scale), 6);
         let text = fmt_g(awk_num(&orig_text) * awk_num(&ratio), 6);
         // gsettings refuses anything above 3.0 outright.
-        let text = if awk_num(&text) > 3.0 { "3".to_string() } else { text };
+        let text = if awk_num(&text) > 3.0 {
+            "3".to_string()
+        } else {
+            text
+        };
         set_setting("text-scaling-factor", &text);
         let c = awk_num(&fmt_g(awk_num(&orig_cursor) * awk_num(&ratio), 6));
         let cursor = (if c < 0.0 { c - 0.5 } else { c + 0.5 }).trunc() as i64;
@@ -389,7 +423,11 @@ fn run_game(argv: &[String], lock: &OwnedFd) -> i32 {
         Ok(c) => c,
         Err(e) => {
             warn(format!("{}: {}", argv[0], crate::strerror(&e)));
-            return if e.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 };
+            return if e.kind() == std::io::ErrorKind::NotFound {
+                127
+            } else {
+                126
+            };
         }
     };
     crate::wait_status(child.id() as libc::pid_t, None)

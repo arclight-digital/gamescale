@@ -8,8 +8,8 @@ exits. GNOME/Mutter on Wayland; works with Flatpak Steam and other Flatpak
 launchers.
 
 > Built with [Claude](https://claude.ai). This changes your display
-> configuration — read the script before you run it. CI runs shellcheck and
-> nine test suites on every push.
+> configuration — read the source before you run it. CI runs clippy,
+> shellcheck, the unit tests and seven shell suites on every push.
 
 ## Why
 
@@ -37,8 +37,9 @@ suspend or a hotplug.
 curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh
 ```
 
-Or from a checkout: `./install.sh` (a checkout also installs the top-bar
-indicator extension). Installs to `~/.local/bin/gamescale`, grants the
+Or from a checkout: `cargo build --release && ./install.sh` (a checkout also
+installs the top-bar indicator extension). Releases are one static binary for
+x86_64, so the same file runs on the host and inside every Flatpak runtime. Installs to `~/.local/bin/gamescale`, grants the
 launchers you name what they need, installs the login reconcile unit, runs
 `--doctor`. Re-runnable; downloads are checksum-verified; `--uninstall`
 removes everything.
@@ -73,8 +74,10 @@ for you.
 
 The launcher grant still includes `--talk-name=org.freedesktop.Flatpak`, the
 older route, which lets the app run any command on the host and so
-effectively ends that launcher's sandbox isolation. gamescale uses the broker
-whenever it is there. Without either one, games launch unmodified.
+effectively ends that launcher's sandbox isolation. Through it, gamescale
+starts the same broker with `flatpak-spawn --host` and speaks the same
+protocol over its pipes. It uses the socket whenever it is there. Without
+either one, games launch unmodified.
 
 ## Use
 
@@ -115,8 +118,8 @@ Modes:
 | `--doctor` | dependency and permission check |
 | `--restore` | put the display back from a stranded state file |
 | `--set-game <appid> <entry>` | write a `games.conf` entry (`-` removes) |
-| `--install-unit` | install the login reconcile service |
-| `--help` | full commentary from the top of the script |
+| `--install-unit` | install the login reconcile service and the broker |
+| `--help` | how it works, flags, per-game defaults |
 
 Env: `GAMESCALE_SCALE`, `GAMESCALE_NO_FONT=1`, `GAMESCALE_NO_WATCH=1`,
 `GAMESCALE_NO_KEEP=1`, `GAMESCALE_DEBUG=1`.
@@ -151,7 +154,6 @@ gamescale --restore
 
 - GNOME on Wayland with fractional scaling on — tested on 50.3, expected to
   work on 48/49, `--doctor` will tell you
-- `python3` with PyGObject (talks to mutter over D-Bus), and `python3` inside
-  the launcher's sandbox to reach the broker (the Freedesktop and GNOME
-  runtimes ship it)
-- `flock` and `systemd-run` for the watchdog — optional, degrades to trap-only
+- `gsettings` for the font and cursor compensation (part of GNOME)
+- `systemd-run` for the watchdog — optional; without it a game killed outright
+  is restored at the next login instead

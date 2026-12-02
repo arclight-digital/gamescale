@@ -3,6 +3,38 @@
 Dates are release dates. "Stranding" below means a desktop left at 1× scale,
 which is the failure this tool exists not to cause.
 
+## 3.0.0 — unreleased
+
+### Changed
+
+- **gamescale is a program now, not a script.** It is rewritten in Rust and
+  released as one static binary for x86_64, `gamescale-x86_64`, so the same
+  file runs on the host and inside every Flatpak runtime. python3 is no
+  longer needed anywhere: not on the host, where PyGObject used to talk to
+  mutter, and not in the sandbox, where it used to reach the broker. Mutter
+  is reached over D-Bus directly. Nothing you use changes: the flags, modes,
+  `games.conf`, the state files, the broker's protocol and its units are the
+  same, and a 2.1 copy and a 3.0 copy work with each other both ways round,
+  so an OS image's broker and a launcher's older copy can differ for a while.
+  Scales are still recorded exactly as mutter reports them, and the font and
+  cursor compensation comes out to the same values to the digit.
+- **Without the socket, a sandbox starts the broker itself.** Where a
+  launcher still has `--talk-name=org.freedesktop.Flatpak` and no broker is
+  listening, the sandbox runs `flatpak-spawn --host gamescale --broker` and
+  speaks the broker's protocol over its pipes, instead of running each host
+  command one by one. There is one host code path either way. Inside a
+  sandbox, `--doctor` and `--status` report the sandbox's side and whether
+  the host answers; the display is checked by running them on the host.
+- **The installer takes the binary.** `install.sh` downloads
+  `gamescale-x86_64` and checks it against `SHA256SUMS` as before. It refuses
+  other architectures, which can build from a checkout with
+  `cargo build --release`. It no longer needs python3 to edit the list of
+  enabled extensions.
+
+### Removed
+
+- `gamescale.sh`. Releases before 3.0.0 still carry it.
+
 ## 2.1.0 — 2026-11-30
 
 ### Added

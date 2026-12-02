@@ -21,7 +21,10 @@ pub const LETTER_EXPANDS: &[(char, &str)] = &[
 ];
 
 pub fn letter_env(letter: char) -> Option<&'static str> {
-    LETTER_EXPANDS.iter().find(|(l, _)| *l == letter).map(|(_, e)| *e)
+    LETTER_EXPANDS
+        .iter()
+        .find(|(l, _)| *l == letter)
+        .map(|(_, e)| *e)
 }
 
 pub fn is_letter(c: char) -> bool {
@@ -85,7 +88,11 @@ impl Launch {
             e.val = val.into();
             e.src = src.into();
         } else {
-            self.env.push(EnvSet { key: key.into(), val: val.into(), src: src.into() });
+            self.env.push(EnvSet {
+                key: key.into(),
+                val: val.into(),
+                src: src.into(),
+            });
         }
         true
     }
@@ -125,11 +132,19 @@ impl Launch {
     }
 
     pub fn src_echo(&self, src: &str) -> String {
-        if src == "games.conf" { format!("games.conf:{}", self.config_appid) } else { src.into() }
+        if src == "games.conf" {
+            format!("games.conf:{}", self.config_appid)
+        } else {
+            src.into()
+        }
     }
 
     pub fn src_warn(&self, src: &str) -> String {
-        if src == "games.conf" { format!("games.conf({})", self.config_appid) } else { src.into() }
+        if src == "games.conf" {
+            format!("games.conf({})", self.config_appid)
+        } else {
+            src.into()
+        }
     }
 }
 
@@ -307,7 +322,10 @@ mod tests {
         assert_eq!((n, l.scale.as_str()), (Some(3), "2"));
         let (l, n) = parse(&["-e", "A=1", "-eB=2", "g"]);
         assert_eq!(n, Some(3));
-        assert_eq!(l.env.iter().map(|e| e.src.as_str()).collect::<Vec<_>>(), ["-e", "-e"]);
+        assert_eq!(
+            l.env.iter().map(|e| e.src.as_str()).collect::<Vec<_>>(),
+            ["-e", "-e"]
+        );
         let (_, n) = parse(&["-q", "g"]);
         assert_eq!(n, None);
         let (_, n) = parse(&["--nope", "g"]);
@@ -323,18 +341,31 @@ mod tests {
     #[test]
     fn last_writer_wins() {
         let (l, _) = parse(&["-m", "-e", "MANGOHUD=0", "g"]);
-        assert_eq!(l.env, vec![EnvSet { key: "MANGOHUD".into(), val: "0".into(), src: "-e".into() }]);
+        assert_eq!(
+            l.env,
+            vec![EnvSet {
+                key: "MANGOHUD".into(),
+                val: "0".into(),
+                src: "-e".into()
+            }]
+        );
     }
 
     #[test]
     fn entries() {
         assert_eq!(parse_entry("wn").unwrap().letters, "wn");
-        assert_eq!(parse_entry(" w , MANGOHUD=1").unwrap().pairs, vec!["MANGOHUD=1"]);
+        assert_eq!(
+            parse_entry(" w , MANGOHUD=1").unwrap().pairs,
+            vec!["MANGOHUD=1"]
+        );
         assert_eq!(parse_entry("A=b=c").unwrap().pairs, vec!["A=b=c"]);
         assert_eq!(parse_entry("w,").unwrap().letters, "w");
         assert_eq!(parse_entry("w,,n").unwrap_err(), "empty item");
         assert_eq!(parse_entry("q").unwrap_err(), "unknown flag letter: q");
-        assert_eq!(parse_entry("1A=2").unwrap_err(), "not a valid variable name: 1A");
+        assert_eq!(
+            parse_entry("1A=2").unwrap_err(),
+            "not a valid variable name: 1A"
+        );
         assert_eq!(parse_entry("").unwrap_err(), "empty entry");
     }
 }

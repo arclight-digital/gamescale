@@ -4,11 +4,11 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh
 #
-# or, from a checkout:
+# or, from a checkout, after `cargo build --release`:
 #
 #   ./install.sh
 #
-# Installs the script, grants the launchers you name what they need to reach
+# Installs gamescale, grants the launchers you name what they need to reach
 # the host session, installs the login reconcile unit, the broker sandboxed
 # launchers reach the session through, and the top-bar indicator extension,
 # and runs --doctor. Everything it does is printed and individually
@@ -35,8 +35,9 @@
 # to an app you did not name.
 #
 # Downloads are checked against the SHA256SUMS published with the release, and
-# refused if they don't match. Releases before v1.2.0 have no SHA256SUMS asset;
-# installing one needs GAMESCALE_NO_VERIFY=1.
+# refused if they don't match. Releases are built for x86_64; elsewhere, build
+# from a checkout. Releases before 3.0.0 ship a script instead and are not
+# installed by this installer.
 #
 # ENV
 #   GAMESCALE_REF          tag to install               (default: latest release)
@@ -61,25 +62,24 @@ EXT_DIR_V1="$EXT_DIRS/$EXT_UUID_V1"
 # gnome-extensions enable/disable asks the RUNNING shell, which only knows
 # extensions it scanned at login — a freshly installed one "does not exist"
 # until then. The enabled-extensions list is the ground truth the shell reads
-# when it does scan, so edit that directly as the fallback. python3 because
-# the list is a GVariant array a shell script can't append to safely, and
-# gamescale requires python3 anyway.
+# when it does scan, so edit that directly as the fallback. The list is a
+# GVariant string array; an extension uuid holds no quotes or commas, so
+# splitting on them is exact.
 ext_list_edit() {  # add|remove [UUID]
-    command -v python3 >/dev/null 2>&1 || return 1
-    python3 - "$1" "${2:-$EXT_UUID}" <<'PY'
-import ast, subprocess, sys
-op, uuid = sys.argv[1:3]
-p = subprocess.run(['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'],
-                   capture_output=True, text=True)
-try:
-    cur = list(ast.literal_eval(p.stdout.strip().removeprefix('@as')))
-except (ValueError, SyntaxError):
-    cur = []
-new = [u for u in cur if u != uuid] + ([uuid] if op == 'add' else [])
-if new != cur:
-    sys.exit(subprocess.run(['gsettings', 'set', 'org.gnome.shell',
-                             'enabled-extensions', repr(new)]).returncode)
-PY
+    command -v gsettings >/dev/null 2>&1 || return 1
+    uuid="${2:-$EXT_UUID}"
+    cur=$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null) || cur=""
+    old=$(printf '%s\n' "$cur" | sed 's/^@as //; s/^\[//; s/\]$//' | tr ',' '\n' \
+          | sed "s/^ *'//; s/' *\$//" | grep -v '^$' || true)
+    new=$(printf '%s\n' "$old" | grep -vxF -- "$uuid" | grep -v '^$' || true)
+    [ "$1" = add ] && new=$(printf '%s\n%s\n' "$new" "$uuid" | grep -v '^$')
+    [ "$new" = "$old" ] && return 0
+    if [ -z "$new" ]; then
+        list="@as []"
+    else
+        list="[$(printf '%s\n' "$new" | sed "s/.*/'&'/" | paste -sd, - | sed 's/,/, /g')]"
+    fi
+    gsettings set org.gnome.shell enabled-extensions "$list"
 }
 
 # Disable, de-list and delete one extension. Returns 1 if there was nothing
@@ -389,17 +389,25 @@ sha256_of() {
 
 # A checkout wins only when this installer is itself a file in that checkout.
 # Piped to sh, $0 is "sh" and dirname is ".", which turned "the checkout next to
-# me" into "whatever gamescale.sh happens to be in your current directory" — and
+# me" into "whatever build happens to be in your current directory" — and
 # that path skips the download, the tag, and the checksum entirely. Any
 # world-writable cwd was enough to substitute the script.
 self_dir=""
 if running_from_file; then
     self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || self_dir=""
 fi
-if [ -n "$self_dir" ] && [ -r "$self_dir/gamescale.sh" ]; then
-    SRC="$self_dir/gamescale.sh"
+if [ -n "$self_dir" ] && [ -r "$self_dir/Cargo.toml" ]; then
+    SRC="$self_dir/target/release/gamescale"
+    [ -r "$SRC" ] || die "no build in this checkout — run: cargo build --release"
     say "installing from checkout: $SRC"
 else
+    # One build per architecture, named for it.
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64) ASSET="gamescale-x86_64" ;;
+        *) die "releases are built for x86_64, not $arch. Build from a checkout:
+   cargo build --release && ./install.sh" ;;
+    esac
     ref="${GAMESCALE_REF:-}"
     if [ -n "$ref" ]; then
         base="https://github.com/$REPO/releases/download/$ref"
@@ -411,12 +419,12 @@ else
     SRC=$(mktemp) || die "could not create a temporary file"
     CLEANUP="$SRC"
     say "downloading ${ref:-latest release}"
-    curl -fsSL "$base/gamescale.sh" -o "$SRC" \
-        || die "download failed: $base/gamescale.sh (is there a release with gamescale.sh attached?)"
+    curl -fsSL "$base/$ASSET" -o "$SRC" \
+        || die "download failed: $base/$ASSET (releases before 3.0.0 ship a script, which this installer does not take)"
 
     # Verify against the checksums published with the release. Fails closed: a
-    # script that grants a sandbox access to your session is not one to install
-    # on the strength of "the transfer didn't error".
+    # program that grants a sandbox access to your session is not one to
+    # install on the strength of "the transfer didn't error".
     if [ "${GAMESCALE_NO_VERIFY:-0}" = "1" ]; then
         warn "skipping checksum verification (GAMESCALE_NO_VERIFY=1)"
     else
@@ -425,16 +433,16 @@ else
         # curl's own 404 line would read like a bug; the message below says
         # what actually happened.
         curl -fsSL "$base/SHA256SUMS" -o "$SUMS" 2>/dev/null || die \
-            "no SHA256SUMS published for ${ref:-the latest release}. Releases
-   before v1.2.0 don't have one — GAMESCALE_NO_VERIFY=1 to install anyway."
+            "no SHA256SUMS published for ${ref:-the latest release} —
+   GAMESCALE_NO_VERIFY=1 to install anyway."
         got=$(sha256_of "$SRC") \
             || die "no sha256sum, shasum or openssl to verify the download with"
-        if grep -q "^$got  *gamescale.sh\$" "$SUMS"; then
+        if grep -q "^$got  *$ASSET\$" "$SUMS"; then
             say "checksum verified: $got"
         else
             die "CHECKSUM MISMATCH — refusing to install.
    got:      $got
-   expected: $(sed -n 's/  *gamescale\.sh$//p' "$SUMS" | head -n 1)
+   expected: $(sed -n "s/  *$ASSET\$//p" "$SUMS" | head -n 1)
    Re-run to rule out a corrupt transfer. If it persists, open an issue."
         fi
     fi
@@ -442,7 +450,8 @@ fi
 
 # Guard against installing a 404 page or a truncated transfer as an executable.
 [ -s "$SRC" ] || die "downloaded file is empty"
-head -n 1 "$SRC" | grep -q '^#!' || die "downloaded file is not a script"
+[ "$(head -c 4 "$SRC" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] \
+    || die "downloaded file is not a program"
 grep -q 'GAMESCALE_SCALE' "$SRC" || die "downloaded file does not look like gamescale"
 
 # ---------------------------------------------------------------------------

@@ -5,9 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::flags::{parse_entry, Entry, Launch};
+use crate::flags::{Entry, Launch, parse_entry};
 use crate::fsx;
-use crate::util::{is_connector, is_env_key, is_integer, is_number, is_signed_integer, is_token, split_comment, shell_lines, trim, warn};
+use crate::util::{
+    is_connector, is_env_key, is_integer, is_number, is_signed_integer, is_token, shell_lines,
+    split_comment, trim, warn,
+};
 
 pub struct Paths {
     pub dir: PathBuf,
@@ -74,12 +77,23 @@ impl Monitor {
     }
 
     pub fn with_scale(&self, scale: &str) -> Monitor {
-        Monitor { scale: scale.into(), ..self.clone() }
+        Monitor {
+            scale: scale.into(),
+            ..self.clone()
+        }
     }
 }
 
-pub const TRANSFORMS: &[&str] =
-    &["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"];
+pub const TRANSFORMS: &[&str] = &[
+    "normal",
+    "90",
+    "180",
+    "270",
+    "flipped",
+    "flipped-90",
+    "flipped-180",
+    "flipped-270",
+];
 
 /// One `monitor=` value. `seen` collects connectors across the whole file: a
 /// connector may drive exactly one logical monitor, and a duplicate is a
@@ -183,7 +197,9 @@ pub struct GameLine {
 /// Every well-formed line, warning about the rest. One parser for the launch
 /// path, --status, --doctor and --set-game.
 pub fn games_each(paths: &Path, mut warn_fn: impl FnMut(String)) -> Vec<GameLine> {
-    let Ok(blob) = fsx::read_file(paths) else { return Vec::new() };
+    let Ok(blob) = fsx::read_file(paths) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for (i, raw) in shell_lines(&blob).into_iter().enumerate() {
         let n = i + 1;
@@ -192,16 +208,26 @@ pub fn games_each(paths: &Path, mut warn_fn: impl FnMut(String)) -> Vec<GameLine
             continue;
         }
         let Some((appid, entry)) = line.split_once('=') else {
-            warn_fn(format!("{}:{n}: no '=' in \"{line}\" — skipping", paths.display()));
+            warn_fn(format!(
+                "{}:{n}: no '=' in \"{line}\" — skipping",
+                paths.display()
+            ));
             continue;
         };
         let (appid, entry) = (trim(appid), trim(entry));
         if !is_integer(appid) {
-            warn_fn(format!("{}:{n}: \"{appid}\" is not an appid — skipping", paths.display()));
+            warn_fn(format!(
+                "{}:{n}: \"{appid}\" is not an appid — skipping",
+                paths.display()
+            ));
             continue;
         }
         match parse_entry(entry) {
-            Ok(parsed) => out.push(GameLine { appid: appid.into(), entry: entry.into(), parsed }),
+            Ok(parsed) => out.push(GameLine {
+                appid: appid.into(),
+                entry: entry.into(),
+                parsed,
+            }),
             Err(e) => warn_fn(format!("{}:{n}: {e} — skipping", paths.display())),
         }
     }
@@ -213,7 +239,11 @@ pub fn resolve_env(l: &mut Launch, games: &Path, appid: &str, quiet: bool) {
     if l.explicit || appid.is_empty() {
         return;
     }
-    let lines = games_each(games, |m| if !quiet { warn(m) });
+    let lines = games_each(games, |m| {
+        if !quiet {
+            warn(m)
+        }
+    });
     for g in lines {
         if g.appid == appid {
             l.config_appid = g.appid.clone();
@@ -231,15 +261,18 @@ pub fn set_game(old: &str, appid: &str, entry: Option<&str>, name: Option<&str>)
     let mut replaced = false;
     for line in shell_lines(old) {
         let bare = trim(split_comment(line).0);
-        if let Some((key, _)) = bare.split_once('=') {
-            if trim(key) == appid {
-                replaced = true;
-                let Some(entry) = entry else { continue };
-                // Keep whatever comment was on the line, usually the name.
-                let comment = split_comment(line).1.map(|c| format!("  #{c}")).unwrap_or_default();
-                new.push_str(&format!("{appid} = {entry}{comment}\n"));
-                continue;
-            }
+        if let Some((key, _)) = bare.split_once('=')
+            && trim(key) == appid
+        {
+            replaced = true;
+            let Some(entry) = entry else { continue };
+            // Keep whatever comment was on the line, usually the name.
+            let comment = split_comment(line)
+                .1
+                .map(|c| format!("  #{c}"))
+                .unwrap_or_default();
+            new.push_str(&format!("{appid} = {entry}{comment}\n"));
+            continue;
         }
         new.push_str(line);
         new.push('\n');
@@ -273,7 +306,11 @@ pub struct LastRun {
 
 /// A known key with a malformed value fails; unknown keys are ignored.
 pub fn parse_lastrun(blob: &str) -> Option<LastRun> {
-    let mut lr = LastRun { timestamp: String::new(), source: String::new(), env: Vec::new() };
+    let mut lr = LastRun {
+        timestamp: String::new(),
+        source: String::new(),
+        env: Vec::new(),
+    };
     let lines = shell_lines(blob);
     if lines.is_empty() {
         return None;
@@ -285,7 +322,11 @@ pub fn parse_lastrun(blob: &str) -> Option<LastRun> {
         let (key, value) = line.split_once('=')?;
         match key {
             "timestamp" => {
-                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit() || b"T:Z-".contains(&b)) {
+                if value.is_empty()
+                    || !value
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b"T:Z-".contains(&b))
+                {
                     return None;
                 }
                 lr.timestamp = value.into();
@@ -321,7 +362,10 @@ mod tests {
     fn state_round_trip() {
         let s = parse_state(GOOD).unwrap();
         assert_eq!(s.monitors.len(), 2);
-        assert_eq!(format_state(&s.text_scale, &s.cursor_size, &s.monitors), GOOD);
+        assert_eq!(
+            format_state(&s.text_scale, &s.cursor_size, &s.monitors),
+            GOOD
+        );
     }
 
     #[test]
@@ -353,14 +397,22 @@ mod tests {
             set_game(old, "620", Some("m"), None).unwrap(),
             "# mine\n620 = m  # Portal 2\n\n  junk line\n1 = x\n"
         );
-        assert_eq!(set_game(old, "620", None, None).unwrap(), "# mine\n\n  junk line\n1 = x\n");
+        assert_eq!(
+            set_game(old, "620", None, None).unwrap(),
+            "# mine\n\n  junk line\n1 = x\n"
+        );
         assert_eq!(set_game(old, "9", None, None), None);
-        assert_eq!(set_game("", "9", Some("w"), Some("Game")).unwrap(), "9 = w  # Game\n");
+        assert_eq!(
+            set_game("", "9", Some("w"), Some("Game")).unwrap(),
+            "9 = w  # Game\n"
+        );
     }
 
     #[test]
     fn lastrun() {
-        let lr = parse_lastrun("timestamp=2026-01-01T00:00:00Z\nsource=flags\nenv=A=1\nwhat=ever\n").unwrap();
+        let lr =
+            parse_lastrun("timestamp=2026-01-01T00:00:00Z\nsource=flags\nenv=A=1\nwhat=ever\n")
+                .unwrap();
         assert_eq!((lr.source.as_str(), lr.env.len()), ("flags", 1));
         assert!(parse_lastrun("source=other").is_none());
         assert!(parse_lastrun("timestamp=now\nsource=flags").is_none());

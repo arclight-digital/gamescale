@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::client::{self, Via};
-use crate::flags::{Launch, LETTER_EXPANDS};
+use crate::flags::{LETTER_EXPANDS, Launch};
 use crate::fsx;
 use crate::session::get_setting;
 use crate::state::{self, games_each};
@@ -52,7 +52,10 @@ pub fn game_name(home: &Path, appid: &str) -> Option<String> {
     }
     steamapps_dirs(home).into_iter().find_map(|dir| {
         let text = fsx::read_file(&dir.join(format!("appmanifest_{appid}.acf"))).ok()?;
-        vdf_values(&text, "\t\"name\"").into_iter().next().filter(|n| !n.is_empty())
+        vdf_values(&text, "\t\"name\"")
+            .into_iter()
+            .next()
+            .filter(|n| !n.is_empty())
     })
 }
 
@@ -74,10 +77,17 @@ pub fn status(ctx: &Ctx, launch: &mut Launch, appid_arg: &str) -> ! {
         std::process::exit(2);
     }
     println!("version:      {VERSION}");
-    println!("sandboxed:    {}", if ctx.in_flatpak { "yes" } else { "no" });
+    println!(
+        "sandboxed:    {}",
+        if ctx.in_flatpak { "yes" } else { "no" }
+    );
     if let Some(via) = &ctx.via {
         match client::ping(via) {
-            Ok(pong) => println!("host access:  {} (gamescale {})", via_label(via), &pong[5..]),
+            Ok(pong) => println!(
+                "host access:  {} (gamescale {})",
+                via_label(via),
+                &pong[5..]
+            ),
             Err(why) => {
                 println!("host access:  {} NOT ANSWERING ({why})", via_label(via));
                 rc = 1;
@@ -90,7 +100,14 @@ pub fn status(ctx: &Ctx, launch: &mut Launch, appid_arg: &str) -> ! {
         std::process::exit(1);
     } else {
         println!("host access:  ok");
-        println!("watchdog:     {}", if ctx.can_watch { "available" } else { "UNAVAILABLE" });
+        println!(
+            "watchdog:     {}",
+            if ctx.can_watch {
+                "available"
+            } else {
+                "UNAVAILABLE"
+            }
+        );
         println!("state dir:    {}", ctx.paths.dir.display());
         match ctx.detect() {
             Some(monitors) => {
@@ -126,7 +143,11 @@ pub fn status(ctx: &Ctx, launch: &mut Launch, appid_arg: &str) -> ! {
     }
 
     // The per-game view: what this appid would get, and what it got last time.
-    let view = if appid_arg.is_empty() { std::env::var("SteamAppId").unwrap_or_default() } else { appid_arg.into() };
+    let view = if appid_arg.is_empty() {
+        std::env::var("SteamAppId").unwrap_or_default()
+    } else {
+        appid_arg.into()
+    };
     if !view.is_empty() {
         // Second parse of the same file; the table above already reported its
         // complaints by line number, so they are silenced here.
@@ -136,18 +157,43 @@ pub fn status(ctx: &Ctx, launch: &mut Launch, appid_arg: &str) -> ! {
             "game:         {view} {}",
             game_name(&ctx.home, &view).unwrap_or_else(|| "(name not resolved)".into())
         );
-        println!("entry:        {}", if launch.config_entry.is_empty() { "none" } else { &launch.config_entry });
-        println!("no-scale:     {}", if launch.no_scale { "yes — env only" } else { "no" });
-        println!("no-font:      {}", if launch.no_font { "yes" } else { "no" });
+        println!(
+            "entry:        {}",
+            if launch.config_entry.is_empty() {
+                "none"
+            } else {
+                &launch.config_entry
+            }
+        );
+        println!(
+            "no-scale:     {}",
+            if launch.no_scale {
+                "yes — env only"
+            } else {
+                "no"
+            }
+        );
+        println!(
+            "no-font:      {}",
+            if launch.no_font { "yes" } else { "no" }
+        );
         if launch.env.is_empty() {
             println!("exports:      none");
         } else {
             for e in &launch.env {
-                println!("export:       {}={} ({})", e.key, e.val, launch.src_echo(&e.src));
+                println!(
+                    "export:       {}={} ({})",
+                    e.key,
+                    e.val,
+                    launch.src_echo(&e.src)
+                );
             }
         }
         let file = ctx.paths.lastrun(&view);
-        match fsx::read_file(&file).ok().and_then(|b| state::parse_lastrun(&b)) {
+        match fsx::read_file(&file)
+            .ok()
+            .and_then(|b| state::parse_lastrun(&b))
+        {
             Some(lr) => {
                 println!("last run:     {} (from {})", lr.timestamp, lr.source);
                 for pair in lr.env {
@@ -207,10 +253,15 @@ pub fn doctor(ctx: &Ctx) -> ! {
     println!();
 
     match &ctx.via {
-        Some(Via::Socket(_)) => d.ok("running sandboxed, reaching the host through the gamescale broker"),
+        Some(Via::Socket(_)) => {
+            d.ok("running sandboxed, reaching the host through the gamescale broker")
+        }
         Some(Via::Spawn(_)) => {
             d.ok("running sandboxed, reaching the host through flatpak-spawn");
-            d.huh(&format!("no gamescale broker at {}; using flatpak-spawn,", ctx.broker_sock.display()));
+            d.huh(&format!(
+                "no gamescale broker at {}; using flatpak-spawn,",
+                ctx.broker_sock.display()
+            ));
             d.more("which needs --talk-name=org.freedesktop.Flatpak: the launcher can run");
             d.more("anything on the host. gamescale --install-unit on the host adds the broker");
         }
@@ -220,14 +271,22 @@ pub fn doctor(ctx: &Ctx) -> ! {
     if let Some(via) = &ctx.via {
         let what = via_label(via);
         match client::ping(via) {
-            Ok(pong) if pong == format!("pong {VERSION}") => d.ok(&format!("{what} answers (gamescale {})", &pong[5..])),
+            Ok(pong) if pong == format!("pong {VERSION}") => {
+                d.ok(&format!("{what} answers (gamescale {})", &pong[5..]))
+            }
             // Not a failure: the protocol is versioned, and an OS image's
             // broker and a home copy on the sandbox PATH can differ a while.
-            Ok(pong) => d.huh(&format!("{what} runs gamescale {}, this is {VERSION}", &pong[5..])),
+            Ok(pong) => d.huh(&format!(
+                "{what} runs gamescale {}, this is {VERSION}",
+                &pong[5..]
+            )),
             Err(why) => {
                 d.bad(&format!("{what} not answering ({why})"));
                 if let Via::Socket(p) = via {
-                    d.more(&format!("at {}; on the host: systemctl --user restart gamescale-broker.socket", p.display()));
+                    d.more(&format!(
+                        "at {}; on the host: systemctl --user restart gamescale-broker.socket",
+                        p.display()
+                    ));
                 }
             }
         }
@@ -242,7 +301,10 @@ pub fn doctor(ctx: &Ctx) -> ! {
     if std::fs::write(&probe, "").is_ok() && std::fs::remove_file(&probe).is_ok() {
         d.ok(&format!("state dir writable: {}", ctx.paths.dir.display()));
     } else {
-        d.bad(&format!("state dir NOT writable: {}  →  needs --filesystem=...:create", ctx.paths.dir.display()));
+        d.bad(&format!(
+            "state dir NOT writable: {}  →  needs --filesystem=...:create",
+            ctx.paths.dir.display()
+        ));
     }
     if ctx.via.is_none() {
         if ctx.can_watch {
@@ -256,14 +318,23 @@ pub fn doctor(ctx: &Ctx) -> ! {
     // failure, since a host-only setup does not need one.
     if !ctx.in_flatpak {
         use std::os::unix::fs::FileTypeExt;
-        let is_sock = ctx.broker_sock.metadata().map(|m| m.file_type().is_socket()).unwrap_or(false);
+        let is_sock = ctx
+            .broker_sock
+            .metadata()
+            .map(|m| m.file_type().is_socket())
+            .unwrap_or(false);
         if !is_sock {
             d.huh("no broker for Flatpak launchers (gamescale --install-unit adds it)");
         } else {
             match client::ping(&Via::Socket(ctx.broker_sock.clone())) {
-                Ok(p) if p == format!("pong {VERSION}") => d.ok("broker listening for Flatpak launchers"),
+                Ok(p) if p == format!("pong {VERSION}") => {
+                    d.ok("broker listening for Flatpak launchers")
+                }
                 Ok(p) => {
-                    d.huh(&format!("the broker runs gamescale {}, this is {VERSION}", &p[5..]));
+                    d.huh(&format!(
+                        "the broker runs gamescale {}, this is {VERSION}",
+                        &p[5..]
+                    ));
                     d.more("its unit points at another copy: systemctl --user cat gamescale-broker@.service");
                 }
                 Err(why) => {
@@ -283,13 +354,21 @@ pub fn doctor(ctx: &Ctx) -> ! {
         if on.as_deref() == Some(ctx.self_path.as_path()) {
             d.ok("on the sandbox PATH — 'gamescale %command%' works");
         } else {
-            let dir = ctx.self_path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-            d.bad(&format!("{dir} not on sandbox PATH  →  needs --env=PATH=...:$HOME/.local/bin"));
+            let dir = ctx
+                .self_path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            d.bad(&format!(
+                "{dir} not on sandbox PATH  →  needs --env=PATH=...:$HOME/.local/bin"
+            ));
         }
         let path = std::env::var("PATH").unwrap_or_default();
         for dir in ["/app/bin", "/app/utils/bin", "/usr/bin"] {
             if !path.split(':').any(|p| p == dir) {
-                d.bad(&format!("sandbox PATH lost {dir} — stale --env=PATH override, re-apply it"));
+                d.bad(&format!(
+                    "sandbox PATH lost {dir} — stale --env=PATH override, re-apply it"
+                ));
             }
         }
     }
@@ -299,16 +378,27 @@ pub fn doctor(ctx: &Ctx) -> ! {
         d.more("run gamescale --doctor in a terminal outside the sandbox");
     } else if let Some(monitors) = ctx.detect() {
         for m in &monitors {
-            d.ok(&format!("detected {} @ {}{}", m.conns, m.scale, if m.primary { " (primary)" } else { "" }));
+            d.ok(&format!(
+                "detected {} @ {}{}",
+                m.conns,
+                m.scale,
+                if m.primary { " (primary)" } else { "" }
+            ));
         }
         // Ask mutter whether the configuration this would apply is
         // acceptable: the only check that exercises the arithmetic.
         let scale = std::env::var("GAMESCALE_SCALE").unwrap_or_else(|_| "1".into());
         let records: Vec<_> = monitors.iter().map(|m| m.with_scale(&scale)).collect();
         if ctx.display.apply(&records, true, true).is_ok() {
-            d.ok(&format!("the {scale}x layout for {} monitor(s) verifies", monitors.len()));
+            d.ok(&format!(
+                "the {scale}x layout for {} monitor(s) verifies",
+                monitors.len()
+            ));
         } else {
-            d.bad(&format!("mutter rejects the {scale}x layout for {} monitor(s)", monitors.len()));
+            d.bad(&format!(
+                "mutter rejects the {scale}x layout for {} monitor(s)",
+                monitors.len()
+            ));
             d.more("games will launch unmodified rather than risk your layout");
         }
     } else {
@@ -323,25 +413,39 @@ pub fn doctor(ctx: &Ctx) -> ! {
 
     // ntsync: -n exports PROTON_USE_NTSYNC=1 whatever the kernel thinks, and
     // Proton then ignores it in silence.
-    let ntsync = PathBuf::from(std::env::var("GAMESCALE_NTSYNC_DEV").unwrap_or_else(|_| "/dev/ntsync".into()));
+    let ntsync = PathBuf::from(
+        std::env::var("GAMESCALE_NTSYNC_DEV").unwrap_or_else(|_| "/dev/ntsync".into()),
+    );
     let kver = uname_r();
     let mut parts = kver.split('.');
     let kmaj = parts.next().unwrap_or("");
     let kmin = parts.next().unwrap_or("");
     if !host_ok(&ntsync) {
-        d.huh(&format!("{} absent — -n exports the variable, Proton ignores it", ntsync.display()));
+        d.huh(&format!(
+            "{} absent — -n exports the variable, Proton ignores it",
+            ntsync.display()
+        ));
         d.more("needs a kernel with ntsync built and the module loaded");
     } else if !is_integer(kmaj) || !is_integer(kmin) {
-        d.huh(&format!("{} present; could not read a kernel version to check", ntsync.display()));
+        d.huh(&format!(
+            "{} present; could not read a kernel version to check",
+            ntsync.display()
+        ));
     } else if kmaj.parse::<u32>().unwrap_or(0) < 6
         || (kmaj == "6" && kmin.parse::<u32>().unwrap_or(0) < 14)
     {
-        d.huh(&format!("{} present but kernel {kver} is below 6.14", ntsync.display()));
+        d.huh(&format!(
+            "{} present but kernel {kver} is below 6.14",
+            ntsync.display()
+        ));
         d.more("the pre-6.14 interface is not the one Proton uses");
     } else {
         // "The kernel side is fine", not "-n works": on stock Proton the
         // variable -n sets is read by nothing.
-        d.ok(&format!("ntsync usable by the kernel ({}, kernel {kver})", ntsync.display()));
+        d.ok(&format!(
+            "ntsync usable by the kernel ({}, kernel {kver})",
+            ntsync.display()
+        ));
     }
     // wayland: winewayland falls back to XWayland silently.
     d.huh("-w cannot be checked from here: Proton falls back to XWayland silently");
@@ -364,7 +468,10 @@ pub fn doctor(ctx: &Ctx) -> ! {
                 d.more(&w);
             }
         } else {
-            d.ok(&format!("games.conf parses ({seen} entr{})", if seen == 1 { "y" } else { "ies" }));
+            d.ok(&format!(
+                "games.conf parses ({seen} entr{})",
+                if seen == 1 { "y" } else { "ies" }
+            ));
         }
     } else {
         d.ok("no games.conf (per-game defaults unused)");
@@ -398,10 +505,14 @@ pub fn doctor(ctx: &Ctx) -> ! {
                 d.huh("indicator extension installed; cannot tell whether it is enabled");
                 d.more("no org.gnome.shell schema reachable from here");
             }
-            Some(l) if l.contains(&format!("'{uuid}'")) => d.ok("indicator extension installed and enabled"),
+            Some(l) if l.contains(&format!("'{uuid}'")) => {
+                d.ok("indicator extension installed and enabled")
+            }
             Some(_) => {
                 d.huh("indicator extension installed but not enabled");
-                d.more(&format!("gnome-extensions enable {uuid}  (takes effect at next login)"));
+                d.more(&format!(
+                    "gnome-extensions enable {uuid}  (takes effect at next login)"
+                ));
             }
         }
     } else {
@@ -421,11 +532,19 @@ pub fn doctor(ctx: &Ctx) -> ! {
     if d.bad > 0 {
         println!();
         if ctx.self_path.starts_with(&ctx.home) {
-            println!("  {} check(s) failed. The installer is idempotent — re-running it", d.bad);
+            println!(
+                "  {} check(s) failed. The installer is idempotent — re-running it",
+                d.bad
+            );
             println!("  fixes everything above except a stale state file:");
-            println!("    curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh");
+            println!(
+                "    curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh"
+            );
         } else {
-            println!("  {} check(s) failed. This gamescale came with your system,", d.bad);
+            println!(
+                "  {} check(s) failed. This gamescale came with your system,",
+                d.bad
+            );
             println!("  so a home install would only hide it — report these to its packager.");
         }
         std::process::exit(1);

@@ -45,13 +45,18 @@ pub struct Ctx {
 }
 
 fn env_path(key: &str, default: impl Into<PathBuf>) -> PathBuf {
-    std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| default.into())
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default.into())
 }
 
 pub fn strerror(e: &std::io::Error) -> String {
     match e.raw_os_error() {
         // SAFETY: strerror returns a valid string for any errno.
-        Some(n) => unsafe { std::ffi::CStr::from_ptr(libc::strerror(n)) }.to_string_lossy().into_owned(),
+        Some(n) => unsafe { std::ffi::CStr::from_ptr(libc::strerror(n)) }
+            .to_string_lossy()
+            .into_owned(),
         None => e.to_string(),
     }
 }
@@ -63,7 +68,11 @@ pub fn exec_game(argv: &[String]) -> ! {
     }
     let e = Command::new(&argv[0]).args(&argv[1..]).exec();
     warn(format!("cannot run {}: {}", argv[0], strerror(&e)));
-    std::process::exit(if e.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 })
+    std::process::exit(if e.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    })
 }
 
 /// Waits for a child. With a signal descriptor, caught signals are forwarded
@@ -87,7 +96,11 @@ pub fn wait_status(pid: libc::pid_t, forward: Option<i32>) -> i32 {
             }
         }
     }
-    if libc::WIFSIGNALED(status) { -libc::WTERMSIG(status) } else { libc::WEXITSTATUS(status) }
+    if libc::WIFSIGNALED(status) {
+        -libc::WTERMSIG(status)
+    } else {
+        libc::WEXITSTATUS(status)
+    }
 }
 
 /// Ends the way the game did: its exit code, or its signal re-raised.
@@ -241,7 +254,9 @@ fn main() {
     if mode == Mode::Run {
         // An unknown flag is unrecoverable: we can't know whether it takes a
         // value, so we can't know which of the remaining arguments is the game.
-        let Some(n) = flags::parse_flags(&mut launch, rest) else { std::process::exit(2) };
+        let Some(n) = flags::parse_flags(&mut launch, rest) else {
+            std::process::exit(2)
+        };
         argv = rest[n..].to_vec();
         // Every other flag error still launches the game: a typo in a launch
         // options box must not be the reason a title won't start.
@@ -269,7 +284,11 @@ fn main() {
     if ctx.in_flatpak && (mode == Mode::Restore || mode == Mode::Install) {
         warn(format!(
             "{} runs on the host;",
-            if mode == Mode::Install { "--install-unit" } else { "--restore" }
+            if mode == Mode::Install {
+                "--install-unit"
+            } else {
+                "--restore"
+            }
         ));
         warn("open a terminal outside the sandbox and run it there");
         std::process::exit(1);
@@ -294,7 +313,10 @@ fn context(mode: Mode, argv: &[String]) -> Ctx {
     let flatpak_info = env_path("GAMESCALE_FLATPAK_INFO", "/.flatpak-info");
     // $HOME is the same path inside a Flatpak as on the host, and so is the
     // state directory, so one value names the socket from both sides.
-    let broker_sock = env_path("GAMESCALE_BROKER_SOCK", home.join(".local/state/gamescale/broker.sock"));
+    let broker_sock = env_path(
+        "GAMESCALE_BROKER_SOCK",
+        home.join(".local/state/gamescale/broker.sock"),
+    );
     let in_flatpak = mode != Mode::Broker && flatpak_info.is_file();
     let host_root = env_path("GAMESCALE_HOST_ROOT", "/run/host");
     let host_self = match self_path.strip_prefix(&host_root) {
@@ -307,7 +329,11 @@ fn context(mode: Mode, argv: &[String]) -> Ctx {
         use std::os::unix::fs::FileTypeExt;
         // The socket first: flatpak-spawn is in every runtime whether or not
         // the app may use it, so finding the binary decides nothing.
-        if broker_sock.metadata().map(|m| m.file_type().is_socket()).unwrap_or(false) {
+        if broker_sock
+            .metadata()
+            .map(|m| m.file_type().is_socket())
+            .unwrap_or(false)
+        {
             via = Some(Via::Socket(broker_sock.clone()));
         } else if on_path("flatpak-spawn").is_some() {
             via = Some(Via::Spawn(host_self.clone()));
@@ -363,19 +389,32 @@ fn broker_mode() -> ! {
         conn.reply(&format!("no {why}"));
         std::process::exit(0)
     }
-    let Some(line) = conn.read_request() else { refuse(&conn, "bad request") };
+    let Some(line) = conn.read_request() else {
+        refuse(&conn, "bad request")
+    };
     let ask = match broker::parse_request(&line) {
         Err(why) => refuse(&conn, why),
         Ok(broker::Request::Ping) => {
             conn.reply(&format!("pong {VERSION}"));
             std::process::exit(0);
         }
-        Ok(broker::Request::Start { scale, no_font, no_keep, no_watch, app }) => {
+        Ok(broker::Request::Start {
+            scale,
+            no_font,
+            no_keep,
+            no_watch,
+            app,
+        }) => {
             warn(format!(
                 "broker: start at {scale}x{}",
                 app.map(|a| format!(" for app {a}")).unwrap_or_default()
             ));
-            session::Ask { scale, no_font, no_keep, no_watch }
+            session::Ask {
+                scale,
+                no_font,
+                no_keep,
+                no_watch,
+            }
         }
     };
     let ctx = context(Mode::Broker, &[]);
@@ -437,7 +476,10 @@ fn run_mode(ctx: &Ctx, mut launch: Launch, argv: &[String]) -> ! {
     }
 
     if !ctx.missing.is_empty() {
-        client::unmodified(argv, Some(&format!("cannot find {}", ctx.missing.join(" "))));
+        client::unmodified(
+            argv,
+            Some(&format!("cannot find {}", ctx.missing.join(" "))),
+        );
     }
     if bad_scale {
         client::unmodified(argv, Some(&bad_scale_msg));
@@ -460,10 +502,21 @@ fn export_env(l: &Launch) {
         if let Some(old) = std::env::var_os(&e.key) {
             let old = old.to_string_lossy();
             if old != e.val {
-                warn(format!("{} overrides inherited {}={} -> {}", l.src_warn(&e.src), e.key, old, e.val));
+                warn(format!(
+                    "{} overrides inherited {}={} -> {}",
+                    l.src_warn(&e.src),
+                    e.key,
+                    old,
+                    e.val
+                ));
             }
         }
-        warn(format!("exporting {}={} ({})", e.key, e.val, l.src_echo(&e.src)));
+        warn(format!(
+            "exporting {}={} ({})",
+            e.key,
+            e.val,
+            l.src_echo(&e.src)
+        ));
         // SAFETY: single-threaded here; nothing else reads the environment.
         unsafe { std::env::set_var(&e.key, &e.val) };
     }
@@ -472,7 +525,11 @@ fn export_env(l: &Launch) {
 fn install_unit(ctx: &Ctx) -> ! {
     let dir = ctx.home.join(".config/systemd/user");
     let _ = std::fs::create_dir_all(&dir);
-    let mut ok = std::fs::write(dir.join("gamescale-reconcile.service"), reconcile_unit(&ctx.host_self)).is_ok();
+    let mut ok = std::fs::write(
+        dir.join("gamescale-reconcile.service"),
+        reconcile_unit(&ctx.host_self),
+    )
+    .is_ok();
     for unit in ["gamescale-broker.socket", "gamescale-broker@.service"] {
         let text = broker_unit(unit, &ctx.host_self).expect("known unit");
         ok &= std::fs::write(dir.join(unit), text).is_ok();
@@ -506,12 +563,10 @@ fn set_game_mode(ctx: &Ctx, appid: &str, entry: &str) -> ! {
         std::process::exit(2);
     }
     let removing = entry == "-";
-    if !removing {
-        if let Err(e) = flags::parse_entry(entry) {
-            warn(e);
-            warn("entries are flag letters (wnmxf) and KEY=VAL, comma separated");
-            std::process::exit(2);
-        }
+    if !removing && let Err(e) = flags::parse_entry(entry) {
+        warn(e);
+        warn("entries are flag letters (wnmxf) and KEY=VAL, comma separated");
+        std::process::exit(2);
     }
     ctx.paths.ensure_dir();
     let old = fsx::read_file(&ctx.paths.games).unwrap_or_default();
@@ -521,8 +576,13 @@ fn set_game_mode(ctx: &Ctx, appid: &str, entry: &str) -> ! {
         std::process::exit(1);
     }
     // A name is looked up only for a new line: a replaced one keeps its own.
-    let name = if removing || exists { None } else { report::game_name(&ctx.home, appid) };
-    let new = state::set_game(&old, appid, (!removing).then_some(entry), name.as_deref()).unwrap_or_default();
+    let name = if removing || exists {
+        None
+    } else {
+        report::game_name(&ctx.home, appid)
+    };
+    let new = state::set_game(&old, appid, (!removing).then_some(entry), name.as_deref())
+        .unwrap_or_default();
     if fsx::write_file(&ctx.paths.games, new.as_bytes()).is_err() {
         warn(format!("could not write {}", ctx.paths.games.display()));
         std::process::exit(1);
@@ -540,7 +600,10 @@ fn restore_mode(ctx: &Ctx) -> ! {
         // Only to a person: the login unit finds nothing most logins.
         // SAFETY: isatty on stderr.
         if unsafe { libc::isatty(2) } == 1 {
-            warn(format!("no saved state at {} — nothing to restore.", ctx.paths.state.display()));
+            warn(format!(
+                "no saved state at {} — nothing to restore.",
+                ctx.paths.state.display()
+            ));
             warn("If your display is still wrong, set it in Settings > Displays;");
             warn("gamescale has no record of what it was.");
         }
@@ -559,16 +622,22 @@ fn restore_mode(ctx: &Ctx) -> ! {
 fn watchdog_mode(ctx: &Ctx, run: &str) -> ! {
     // 12h ceiling. On reaching it the watchdog gives up WITHOUT restoring: a
     // game still holding the lock is a game still running.
-    let timeout: u64 =
-        std::env::var("GAMESCALE_WATCHDOG_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(43_200);
+    let timeout: u64 = std::env::var("GAMESCALE_WATCHDOG_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(43_200);
     log(format!(
         "watchdog for run {} waiting on {}",
         if run.is_empty() { "unknown" } else { run },
         ctx.paths.lock.display()
     ));
-    let Ok(lock) = fsx::open_lock(&ctx.paths.lock) else { std::process::exit(1) };
+    let Ok(lock) = fsx::open_lock(&ctx.paths.lock) else {
+        std::process::exit(1)
+    };
     if !fsx::lock_blocking(&lock, Duration::from_secs(timeout)) {
-        warn(format!("watchdog gave up after {timeout}s with the game still"));
+        warn(format!(
+            "watchdog gave up after {timeout}s with the game still"
+        ));
         warn("running; leaving the display and the state file alone");
         std::process::exit(1);
     }
@@ -579,7 +648,9 @@ fn watchdog_mode(ctx: &Ctx, run: &str) -> ! {
         let owner = fsx::read_file(&ctx.paths.run).unwrap_or_default();
         let owner = owner.trim_end_matches('\n');
         if !run.is_empty() && !owner.is_empty() && owner != run {
-            log(format!("state belongs to run {owner}, not {run}; leaving it alone"));
+            log(format!(
+                "state belongs to run {owner}, not {run}; leaving it alone"
+            ));
             std::process::exit(0);
         }
         warn("game exited without restoring; watchdog cleaning up");

@@ -3,7 +3,7 @@
 # Installer tests.
 #
 # install.sh was linted but never run until 1.4.0, and two bugs shipped through
-# that gap: piped to sh it installed any gamescale.sh from the current directory,
+# that gap: piped to sh it installed any gamescale from the current directory,
 # skipping the checksum, and --help printed a sed error. CI now smoke-tests it,
 # but a smoke test only proves it exits 0. This asserts what it actually does.
 #
@@ -124,10 +124,13 @@ install_sh() {  # install_sh ARGS... ; env comes from the caller
 granted() { grep '^override' "$FLATPAK_LOG"; }
 
 # A served "release", valid by default. The checksum cases rewrite SHA256SUMS.
-printf '#!/bin/sh\n# GAMESCALE_SCALE\necho hello\n' > "$SERVE/gamescale.sh"
+# ELF magic, then text: the installer checks for a program and for gamescale's
+# strings. sh runs it as a script once the kernel refuses it.
+ASSET="gamescale-x86_64"
+printf '\177ELF\n# GAMESCALE_SCALE\necho hello\n' > "$SERVE/$ASSET"
 cp "$INSTALLER" "$SERVE/install.sh"
-REAL_SUM=$(sha256sum "$SERVE/gamescale.sh" | cut -d' ' -f1)
-printf '%s  gamescale.sh\n' "$REAL_SUM" > "$SERVE/SHA256SUMS"
+REAL_SUM=$(sha256sum "$SERVE/$ASSET" | cut -d' ' -f1)
+printf '%s  %s\n' "$REAL_SUM" "$ASSET" > "$SERVE/SHA256SUMS"
 
 echo "installer"
 echo
@@ -309,7 +312,7 @@ else
     bad "a matching checksum did not install"; printf '%s\n' "$out" | sed 's/^/        /'
 fi
 
-printf '%s  gamescale.sh\n' "${REAL_SUM//[0-9a-f]/0}" > "$SERVE/SHA256SUMS"
+printf '%s  %s\n' "${REAL_SUM//[0-9a-f]/0}" "$ASSET" > "$SERVE/SHA256SUMS"
 rm -f "$BINDIR/gamescale"
 out=$(install_sh); rc=$?
 if [[ ! -e "$BINDIR/gamescale" ]]; then
@@ -336,11 +339,12 @@ else
     bad "did not mention the override"
 fi
 
-# A cwd containing a gamescale.sh must NOT be treated as a checkout when the
+# A cwd that looks like a built checkout must NOT be treated as one when the
 # installer arrives on stdin — that path skips the download and the checksum.
-mkdir -p "$WORK/cwd"
-printf '#!/bin/sh\n# GAMESCALE_SCALE\necho pwned\n' > "$WORK/cwd/gamescale.sh"
-printf '%s  gamescale.sh\n' "$REAL_SUM" > "$SERVE/SHA256SUMS"
+mkdir -p "$WORK/cwd/target/release"
+: > "$WORK/cwd/Cargo.toml"
+printf '\177ELF\n# GAMESCALE_SCALE\necho pwned\n' > "$WORK/cwd/target/release/gamescale"
+printf '%s  %s\n' "$REAL_SUM" "$ASSET" > "$SERVE/SHA256SUMS"
 rm -f "$BINDIR/gamescale"
 out=$(cd "$WORK/cwd" && env HOME="$FAKEHOME" GAMESCALE_BINDIR="$BINDIR" \
     PATH="$STUBS:/usr/bin:/bin" FLATPAK_LOG="$FLATPAK_LOG" SERVE="$SERVE" \

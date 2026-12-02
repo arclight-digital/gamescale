@@ -29,12 +29,20 @@ const CHUNK: usize = 64;
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Ping,
-    Start { scale: String, no_font: bool, no_keep: bool, no_watch: bool, app: Option<String> },
+    Start {
+        scale: String,
+        no_font: bool,
+        no_keep: bool,
+        no_watch: bool,
+        app: Option<String>,
+    },
 }
 
 /// Words the way `read -ra` splits them with the default IFS.
 fn words(line: &str) -> Vec<&str> {
-    line.split([' ', '\t', '\n']).filter(|w| !w.is_empty()).collect()
+    line.split([' ', '\t', '\n'])
+        .filter(|w| !w.is_empty())
+        .collect()
 }
 
 /// The reason is what the sandbox is told, after "no ".
@@ -48,10 +56,13 @@ pub fn parse_request(line: &str) -> Result<Request, &'static str> {
         Some(&"start") => {}
         _ => return Err("bad request"),
     }
-    let (mut scale, mut no_font, mut no_keep, mut no_watch, mut app) = (None, false, false, false, None);
+    let (mut scale, mut no_font, mut no_keep, mut no_watch, mut app) =
+        (None, false, false, false, None);
     let mut seen: Vec<&str> = Vec::new();
     for word in &w[2..] {
-        let Some((key, value)) = word.split_once('=') else { return Err("bad request") };
+        let Some((key, value)) = word.split_once('=') else {
+            return Err("bad request");
+        };
         if seen.contains(&key) {
             return Err("bad request");
         }
@@ -86,12 +97,20 @@ pub fn parse_request(line: &str) -> Result<Request, &'static str> {
     if !(s > 0.0 && s <= 4.0) {
         return Err("bad scale");
     }
-    Ok(Request::Start { scale, no_font, no_keep, no_watch, app })
+    Ok(Request::Start {
+        scale,
+        no_font,
+        no_keep,
+        no_watch,
+        app,
+    })
 }
 
 /// Fixed words, but a reason can carry a path: nothing unprintable goes back.
 pub fn sanitize(msg: &str) -> String {
-    msg.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    msg.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// The connection: a socket systemd handed over as stdin and stdout, or the
@@ -126,17 +145,29 @@ impl Conn {
                 libc::close(null);
             }
             libc::dup2(2, 1);
-            Ok(Conn::from_fds(OwnedFd::from_raw_fd(input), OwnedFd::from_raw_fd(output)))
+            Ok(Conn::from_fds(
+                OwnedFd::from_raw_fd(input),
+                OwnedFd::from_raw_fd(output),
+            ))
         }
     }
 
     pub fn from_fds(input: OwnedFd, output: OwnedFd) -> Conn {
-        Conn { input, output, buf: Vec::new(), eof: false }
+        Conn {
+            input,
+            output,
+            buf: Vec::new(),
+            eof: false,
+        }
     }
 
     /// One read, waiting at most `timeout` (None: forever) and waking for a
     /// caught signal. Ok(false) on EOF or timeout.
-    fn fill(&mut self, deadline: Option<Instant>, sigfd: Option<RawFd>) -> io::Result<Option<bool>> {
+    fn fill(
+        &mut self,
+        deadline: Option<Instant>,
+        sigfd: Option<RawFd>,
+    ) -> io::Result<Option<bool>> {
         if self.eof {
             return Ok(Some(false));
         }
@@ -145,7 +176,10 @@ impl Conn {
             fds.push(s);
         }
         let timeout = match deadline {
-            Some(d) => d.saturating_duration_since(Instant::now()).as_millis().min(i32::MAX as u128) as i32,
+            Some(d) => d
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .min(i32::MAX as u128) as i32,
             None => -1,
         };
         match signals::poll_in(&fds, timeout) {
@@ -155,7 +189,13 @@ impl Conn {
         }
         let mut chunk = [0u8; 512];
         // SAFETY: reading into a local buffer from a descriptor we own.
-        let n = unsafe { libc::read(self.input.as_raw_fd(), chunk.as_mut_ptr().cast(), chunk.len()) };
+        let n = unsafe {
+            libc::read(
+                self.input.as_raw_fd(),
+                chunk.as_mut_ptr().cast(),
+                chunk.len(),
+            )
+        };
         if n < 0 {
             let e = io::Error::last_os_error();
             if e.kind() == io::ErrorKind::Interrupted || e.kind() == io::ErrorKind::WouldBlock {
@@ -226,7 +266,13 @@ impl Conn {
         let bytes = line.as_bytes();
         while off < bytes.len() {
             // SAFETY: writing from a local buffer to a descriptor we own.
-            let n = unsafe { libc::write(self.output.as_raw_fd(), bytes[off..].as_ptr().cast(), bytes.len() - off) };
+            let n = unsafe {
+                libc::write(
+                    self.output.as_raw_fd(),
+                    bytes[off..].as_ptr().cast(),
+                    bytes.len() - off,
+                )
+            };
             if n < 0 {
                 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                     continue;
@@ -251,9 +297,18 @@ mod tests {
         assert_eq!(start("gamescale/1 ping"), Request::Ping);
         assert_eq!(
             start("gamescale/1 start scale=1.5 font=0 keep=1 watch=0 app=620"),
-            Request::Start { scale: "1.5".into(), no_font: true, no_keep: false, no_watch: true, app: Some("620".into()) }
+            Request::Start {
+                scale: "1.5".into(),
+                no_font: true,
+                no_keep: false,
+                no_watch: true,
+                app: Some("620".into())
+            }
         );
-        assert!(matches!(start("  gamescale/1\tstart   scale=4 "), Request::Start { .. }));
+        assert!(matches!(
+            start("  gamescale/1\tstart   scale=4 "),
+            Request::Start { .. }
+        ));
     }
 
     #[test]
