@@ -19,64 +19,101 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
 
       - name: resolve tag
         id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          tag="${{ github.event.inputs.tag }}"
+          tag="$INPUT_TAG"
           [ -n "$tag" ] || tag="${GITHUB_REF#refs/tags/}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      # A tag saying v1.2.0 that installs a script reporting 1.1.0 makes every
+      # A tag saying v3.1.0 that installs a binary reporting 3.0.0 makes every
       # bug report from it misleading. Refuse to publish that rather than fix
       # it after the fact — a release asset can be replaced, but not unshipped.
-      - name: tag matches VERSION
+      - name: tag matches version
+        env:
+          tag: ${{ steps.tag.outputs.tag }}
         run: |
-          tag="${{ steps.tag.outputs.tag }}"
-          version=$(sed -n 's/^readonly VERSION="\(.*\)"$/\1/p' gamescale.sh)
-          if [ "$tag" != "v$version" ]; then
-            echo "tag $tag but gamescale.sh reports VERSION=$version" >&2
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          ext=$(sed -n 's/^ *"version-name": "\(.*\)",$/\1/p' extension/metadata.json)
+          if [ "$tag" != "v$version" ] || [ "$ext" != "$version" ]; then
+            echo "tag $tag, Cargo.toml version=$version, extension version-name=$ext" >&2
             exit 1
           fi
           echo "$tag == v$version"
 
-      # The same gate as ci.yml. Duplicated on purpose: a release should not be
-      # publishable on the strength of a green run from some earlier commit.
+      # Static, so one file runs on the host and inside every Flatpak runtime,
+      # whatever glibc each ships. --target keeps the static flag off the build
+      # scripts and proc macros, which cannot be linked that way.
+      #
+      # Built twice. The suites drive the display through GAMESCALE_DISPLAY_CMD,
+      # which only a test-display build has; the published binary is built
+      # without it, so nothing can hand its display calls to another program.
+      # The two differ only in that seam, and the published one is checked for
+      # any trace of it.
+      - name: build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          out=target/x86_64-unknown-linux-gnu/release/gamescale
+          cargo build --release --locked --target x86_64-unknown-linux-gnu --features test-display
+          cp "$out" gamescale-tested
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          cp "$out" gamescale-x86_64
+          file gamescale-x86_64
+          file gamescale-x86_64 | grep -q 'static'
+          if grep -q GAMESCALE_DISPLAY_CMD gamescale-x86_64; then
+            echo "the published binary still has the display test seam" >&2
+            exit 1
+          fi
+          ./gamescale-x86_64 --version
+
+      # The same gate as ci.yml, run against the release build of this commit.
+      # Duplicated on purpose: a release should not be publishable on the
+      # strength of a green run from some earlier commit.
       - name: dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            util-linux procps python3-gi gir1.2-glib-2.0
-      - name: shellcheck
-        run: shellcheck -S style gamescale.sh install.sh test/*.sh
-      - name: tests
+          sudo apt-get install -y --no-install-recommends util-linux procps python3
+      - name: lint
         run: |
-          ./test/detect_test.py
-          ./test/apply_test.py
+          shellcheck -S style install.sh test/*.sh
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+      - name: tests
+        env:
+          GAMESCALE_BIN: ${{ github.workspace }}/gamescale-tested
+        run: |
+          cargo test --locked
           ./test/state_test.sh
           ./test/watchdog_test.sh
           ./test/sandbox_test.sh
+          ./test/broker_test.sh
           ./test/env_test.sh
           ./test/install_test.sh
+          ./test/extension_test.sh
           GAMESCALE_NO_FLATPAK=1 GAMESCALE_NO_UNIT=1 ./install.sh --dry-run
           GAMESCALE_NO_FLATPAK=1 GAMESCALE_NO_UNIT=1 ./install.sh --uninstall --dry-run
-        timeout-minutes: 8
+        timeout-minutes: 10
 
       # What install.sh verifies its download against. Without this asset the
       # installer refuses to install at all, so it is not optional.
       - name: checksums
         run: |
-          sha256sum gamescale.sh install.sh > SHA256SUMS
+          sha256sum gamescale-x86_64 install.sh > SHA256SUMS
           cat SHA256SUMS
 
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          tag: ${{ steps.tag.outputs.tag }}
         run: |
-          tag="${{ steps.tag.outputs.tag }}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" gamescale.sh install.sh SHA256SUMS --clobber
+            gh release upload "$tag" gamescale-x86_64 install.sh SHA256SUMS --clobber
           else
             gh release create "$tag" --title "$tag" --generate-notes \
-              gamescale.sh install.sh SHA256SUMS
+              gamescale-x86_64 install.sh SHA256SUMS
           fi

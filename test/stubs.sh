@@ -25,6 +25,12 @@
 make_stubs() {
     local dir="$1"
     mkdir -p "$dir"
+    # gamescale calls the display program through this seam instead of mutter.
+    export GAMESCALE_DISPLAY_CMD="$dir/python3"
+    # And if it ever doesn't (a release build, which has no seam), it must not
+    # reach the real mutter instead: a test run once rescaled the desktop it
+    # ran on. No session bus is reachable from a suite.
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/no-session-bus"
 
     # The display program. Records what it was asked to do, answers `read` from
     # the fixture, and refuses configurations that name a monitor the fixture
@@ -32,6 +38,14 @@ make_stubs() {
     # unplugged-display fallback reachable instead of assumed.
     cat > "$dir/python3" <<'STUB'
 #!/bin/sh
+# The broker client, `python3 -I -c CLIENT ...`, is not the display program and
+# has nothing to fake: it gets a real interpreter.
+if [ "${1:-}" = "-I" ]; then
+    for real in /usr/bin/python3 /bin/python3 /usr/local/bin/python3; do
+        [ -x "$real" ] && exec "$real" "$@"
+    done
+    exit 127
+fi
 echo "$*" >> "$PY_LOG"
 # The PyGObject probe: `python3 -c 'import gi; ...'`. Nothing is piped to it, so
 # it must not wait on stdin — draining unconditionally hangs the whole suite.

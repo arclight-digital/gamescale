@@ -1,0 +1,19 @@
+[package]
+name = "gamescale"
+version = "3.0.0"
+edition = "2024"
+
+[dependencies]
+libc = "0.2.191"
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[features]
+# Lets GAMESCALE_DISPLAY_CMD stand in for mutter, which the shell suites need.
+# Always on in debug builds; never in a published release.
+test-display = []
+
+[profile.release]
+panic = "abort"
+lto = true
+strip = true
+codegen-units = 1

@@ -18,7 +18,7 @@
 
 set -uo pipefail
 
-SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/gamescale.sh"
+SCRIPT="${GAMESCALE_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/gamescale}"
 # Exported because the fake game, which gamescale launches, writes its
 # started-marker there.
 WORK=$(mktemp -d); export WORK
@@ -63,7 +63,7 @@ bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1));
 gamescale() {
     DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" SYSTEMD_RUN_LOG="$RUNLOG" \
     HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-        bash "$SCRIPT" "$@"
+        "$SCRIPT" "$@"
 }
 
 # The restore is recognisable by the saved scale coming back; applying only
@@ -184,7 +184,7 @@ WITNESS="$WORK/runfile$CASE.log"
 DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" SYSTEMD_RUN_LOG="$RUNLOG" \
 RUNFILE_LOG="$WITNESS" RUNFILE_PATH="$RUNF" \
 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" -- sleep 3 >/dev/null 2>&1 &
+    "$SCRIPT" -- sleep 3 >/dev/null 2>&1 &
 runner=$!
 
 keeper_up() { grep -q -- "watch 1 $RUNF " "$LOG"; }
@@ -273,7 +273,7 @@ monitor=eDP-1;1.5;yes;0;0;normal
 EOF
 echo run-B > "$RUNF"
 DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" --watchdog run-A >/dev/null 2>&1
+    "$SCRIPT" --watchdog run-A >/dev/null 2>&1
 if grep -q -- 'eDP-1;1.5;yes' "$LOG"; then
     bad "watchdog restored another run's state"
 else
@@ -295,7 +295,7 @@ monitor=eDP-1;1.5;yes;0;0;normal
 EOF
 echo run-A > "$RUNF"
 DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" --watchdog run-A >/dev/null 2>&1
+    "$SCRIPT" --watchdog run-A >/dev/null 2>&1
 if grep -q -- 'eDP-1;1.5;yes' "$LOG"; then
     ok "watchdog restores its own run's state"
 else
@@ -313,7 +313,7 @@ run=run-Z
 monitor=eDP-1;1.5;yes;0;0;normal
 EOF
 DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" --watchdog run-A >/dev/null 2>&1
+    "$SCRIPT" --watchdog run-A >/dev/null 2>&1
 if grep -q -- 'eDP-1;1.5;yes' "$LOG"; then
     ok "a 1.4.0 state file still restores"
 else
@@ -330,7 +330,7 @@ cursor_size=24
 monitor=eDP-1;1.5;yes;0;0;normal
 EOF
 DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-    bash "$SCRIPT" --watchdog run-A >/dev/null 2>&1
+    "$SCRIPT" --watchdog run-A >/dev/null 2>&1
 if grep -q -- 'eDP-1;1.5;yes' "$LOG"; then
     ok "an untagged state file is still restored"
 else
@@ -355,7 +355,7 @@ holder=$!
 sleep 0.5
 DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
 GAMESCALE_WATCHDOG_TIMEOUT=1 \
-    bash "$SCRIPT" --watchdog run-A >/dev/null 2>&1
+    "$SCRIPT" --watchdog run-A >/dev/null 2>&1
 rc=$?
 if [[ $rc -ne 0 ]]; then
     ok "watchdog that timed out reports failure"

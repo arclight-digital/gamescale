@@ -3,9 +3,132 @@
 Dates are release dates. "Stranding" below means a desktop left at 1× scale,
 which is the failure this tool exists not to cause.
 
-## 2.0.2 — 2026-08-16
+## 3.0.0 — unreleased
+
+### Changed
+
+- **gamescale is a program now, not a script.** It is rewritten in Rust and
+  released as one static binary for x86_64, `gamescale-x86_64`, so the same
+  file runs on the host and inside every Flatpak runtime. python3 is no
+  longer needed anywhere: not on the host, where PyGObject used to talk to
+  mutter, and not in the sandbox, where it used to reach the broker. Mutter
+  is reached over D-Bus directly. Nothing you use changes: the flags, modes,
+  `games.conf`, the state files, the broker's protocol and its units are the
+  same, and a 2.1 copy and a 3.0 copy work with each other both ways round,
+  so an OS image's broker and a launcher's older copy can differ for a while.
+  Scales are still recorded exactly as mutter reports them, and the font and
+  cursor compensation comes out to the same values to the digit.
+- **Without the socket, a sandbox starts the broker itself.** Where a
+  launcher still has `--talk-name=org.freedesktop.Flatpak` and no broker is
+  listening, the sandbox runs `flatpak-spawn --host gamescale --broker` and
+  speaks the broker's protocol over its pipes, instead of running each host
+  command one by one. There is one host code path either way. Inside a
+  sandbox, `--doctor` and `--status` report the sandbox's side and whether
+  the host answers; the display is checked by running them on the host.
+- **The installer takes the binary.** `install.sh` downloads
+  `gamescale-x86_64` and checks it against `SHA256SUMS` as before. It refuses
+  other architectures, which can build from a checkout; from a checkout it
+  installs the static build (see the README). It no longer needs python3 to
+  edit the list of enabled extensions.
+- **The install one-liner fetches the installer from the latest release**,
+  `releases/latest/download/install.sh`, rather than from `main`, so the
+  installer and the binary it downloads always come from the same release.
+  The old `main` URL keeps working.
+- **Inside a sandbox, `--restore` and `--install-unit` always refuse** and say
+  to run them on the host. In 2.x they worked through `flatpak-spawn` when the
+  launcher had the grant.
+- **A game inherits the launcher's signal dispositions.** A SIGPIPE (or TERM,
+  INT, HUP) the launcher ignores stays ignored in the game, as a shell's
+  `exec` left it; 2.1's sandbox client reset SIGPIPE to the default.
+
+### Removed
+
+- `gamescale.sh`. Releases before 3.0.0 still carry it.
+- Release binaries no longer honour `GAMESCALE_DISPLAY_CMD`, the variable the
+  test suites use to stand a program in for mutter. Debug builds and builds
+  with the `test-display` feature still do.
+
+## 2.1.0 — 2026-11-30
+
+### Added
+
+- **A broker, so a Flatpak launcher no longer needs to run host commands.**
+  Inside a sandbox, every host action used to go through `flatpak-spawn
+  --host`, which needs `--talk-name=org.freedesktop.Flatpak`. That grant lets
+  anything in the launcher (every game, every mod, the launcher's web view) run
+  any command on the host, whether or not gamescale is ever used.
+  `gamescale-broker.socket` is a user unit listening at
+  `~/.local/state/gamescale/broker.sock`, a directory the launcher is already
+  granted. Each connection starts `gamescale --broker` on the host, which
+  takes one fixed request (a scale, three switches and an appid), validates
+  every field, and runs the host half of a run: the lock, the state file, the
+  1× layout, the font and cursor compensation, the keeper and the watchdog.
+  The sandbox holds the connection while the game runs, says `stop` when it
+  exits, and waits for the restore, so the desktop is back before the
+  launcher sees the game end. If the sandbox dies without saying so, the
+  connection closes and the broker restores then. The connection is
+  inherited by the game, so a wrapper killed on its own restores nothing
+  under a game that is still running. `gamescale --install-unit` installs and
+  starts it. `--doctor` and `--status` work inside the sandbox through it.
+  With no broker listening, `flatpak-spawn` is still used.
+- `systemd/` holds the broker's units with `ExecStart=/usr/bin/gamescale`,
+  for an OS image to ship in `/usr/lib/systemd/user`.
 
 ### Fixed
+
+- **Files the sandbox can plant no longer redirect the host's writes.** The
+  state, run, last-run and `games.conf` files were written as `<name>.new`
+  and renamed, and the lock was opened for append, so a symlink planted under
+  one of those names made the host write or create through it. That did not
+  matter while the launcher could already run anything on the host; with the
+  broker it would. Writes now go to a fresh `mktemp` and are renamed over the
+  name. The lock is opened read-only and replaced if it is not a plain file.
+  Reads take regular files only, so a planted FIFO cannot hang a restore. The
+  keeper opens the run file without following links, and the indicator's
+  stale-run probe checks the lock is a plain file before `flock` touches it.
+
+## 2.0.4 — 2026-11-03
+
+### Changed
+
+- **Declares GNOME 51.** The indicator loads on GNOME Shell 51 (Fedora 45).
+  Every Shell module, export and mutter method it calls was checked against
+  51 and is unchanged; nothing else in the script or the extension moved.
+
+## 2.0.3 — 2026-10-02
+
+### Fixed
+
+- **A system copy run from inside a Flatpak lost its watchdog.** A launcher
+  granted `host-os` sees the host's `/usr` under `/run/host`, so a distro's
+  `/usr/bin/gamescale` can run in the sandbox without a copy in `~/.local/bin`.
+  The watchdog was then started on the host at the `/run/host/...` path, which
+  the host does not have, so a crashed game could strand the desktop until the
+  next login. The host is now handed its own path.
+- **`--doctor` rejected a PATH entry that links to the script.** It compared
+  directories, so a symlink to gamescale on the sandbox PATH was reported as
+  missing. It now resolves what the invoked name finds on PATH.
+
+## 2.0.2 — 2026-09-26
+
+### Fixed
+
+- **The indicator threw on GNOME 50 every time it nudged windows.** mutter 50
+  removed `Meta.Window.get_maximized()`, so the repaint nudge from 1.7.2 never
+  ran. It now uses `get_maximize_flags()` where it exists, which still counts a
+  half-tiled window as maximised, and falls back on 48/49.
+- **Flipped-180 and flipped-270 monitors were sized the wrong way round.** The
+  width/height swap was copied from gdctl, which numbers those two backwards
+  against mutter's own enum. A side-by-side layout with either one did not
+  tile, so mutter refused it and the game launched unscaled.
+- **A rejected layout kept the lock for the whole game,** so the next launch
+  ran unmodified with "another gamescale holds the lock".
+- **Font compensation above 3× was silently dropped.** gsettings refuses a
+  `text-scaling-factor` over 3.0, which left the desktop tiny; it now clamps.
+- **The installer took a system copy on PATH for its own.** On an OS image
+  that ships gamescale in `/usr/bin`, `install.sh` tried to write there and
+  `--uninstall` failed partway. Ctrl-C during an install no longer carries on
+  to the next step.
 
 - **A suspend and resume left the desktop scaled twice.** mutter applies our
   layout with the `TEMPORARY` method and never writes it down, so on resume it
@@ -26,6 +149,13 @@ which is the failure this tool exists not to cause.
   one still up would read the restore as drift and undo it. A watchdog reads an
   absent run file as "nobody owns this state", which is what a restore in
   progress means.
+- A home install now warns when the system already provides gamescale, and
+  `--doctor` says when a home copy is overriding the system one — a stale
+  home copy otherwise silently hides the system's fixes.
+- `-s`/`GAMESCALE_SCALE` is validated before anything moves; `--set-game` and
+  the other modes reject extra arguments instead of dropping them; the login
+  unit no longer logs "nothing to restore" on every login; `--help` lists
+  `--restore`.
 
 ## 2.0.1 — 2026-08-05
 
