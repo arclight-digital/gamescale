@@ -48,11 +48,12 @@ bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1)); }
 # echo and every warning lands. The display program's log is reset each time so
 # "did this launch touch the display" is answerable per case.
 OUT=""
+GS_PREFIX=()  # runs gamescale through these words first, e.g. env --default-signal
 gs() {
     : > "$LOG"; : > "$GS_LOG"
     OUT=$(env DETECT_FIXTURE="$FIXTURE" PY_LOG="$LOG" GS_LOG="$GS_LOG" \
         GAMESCALE_NO_WATCH=1 HOME="$FAKEHOME" PATH="$STUBS:$PATH" \
-        "$SCRIPT" "$@" 2>&1)
+        "${GS_PREFIX[@]}" "$SCRIPT" "$@" 2>&1)
 }
 
 # As above, with extra environment for the launch — the inherited half of the
@@ -826,8 +827,11 @@ for how in "-x --" "--"; do
         bad "the game lost the launcher's ignored SIGPIPE (${how% --})"
     fi
     rm -f "$WORK/sigign"
+    # bash cannot un-ignore a signal it was started with ignored (a CI runner
+    # starts it that way), so `trap - PIPE` is not enough: env resets it.
     # shellcheck disable=SC2016,SC2086
-    (trap - PIPE; gs $how sh -c 'cat /proc/self/status > "$0"' "$WORK/sigign")
+    (GS_PREFIX=(env --default-signal=PIPE)
+     gs $how sh -c 'cat /proc/self/status > "$0"' "$WORK/sigign")
     if [[ -f "$WORK/sigign" ]] && ! pipe_ignored; then
         ok "and a default SIGPIPE stays the default (${how% --})"
     else
