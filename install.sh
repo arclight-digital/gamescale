@@ -2,7 +2,7 @@
 #
 # gamescale installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh
+#   curl -fsSL https://github.com/arclight-digital/gamescale/releases/latest/download/install.sh | sh
 #
 # or, from a checkout, after a static build (see README):
 #

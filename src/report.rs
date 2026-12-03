@@ -545,7 +545,7 @@ pub fn doctor(ctx: &Ctx) -> ! {
             );
             println!("  fixes everything above except a stale state file:");
             println!(
-                "    curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh"
+                "    curl -fsSL https://github.com/arclight-digital/gamescale/releases/latest/download/install.sh | sh"
             );
         } else {
             println!(

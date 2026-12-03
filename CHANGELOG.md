@@ -30,6 +30,10 @@ which is the failure this tool exists not to cause.
   other architectures, which can build from a checkout; from a checkout it
   installs the static build (see the README). It no longer needs python3 to
   edit the list of enabled extensions.
+- **The install one-liner fetches the installer from the latest release**,
+  `releases/latest/download/install.sh`, rather than from `main`, so the
+  installer and the binary it downloads always come from the same release.
+  The old `main` URL keeps working.
 - **Inside a sandbox, `--restore` and `--install-unit` always refuse** and say
   to run them on the host. In 2.x they worked through `flatpak-spawn` when the
   launcher had the grant.
@@ -40,6 +44,9 @@ which is the failure this tool exists not to cause.
 ### Removed
 
 - `gamescale.sh`. Releases before 3.0.0 still carry it.
+- Release binaries no longer honour `GAMESCALE_DISPLAY_CMD`, the variable the
+  test suites use to stand a program in for mutter. Debug builds and builds
+  with the `test-display` feature still do.
 
 ## 2.1.0 — 2026-11-30
 

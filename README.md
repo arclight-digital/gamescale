@@ -34,7 +34,7 @@ suspend or a hotplug.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/arclight-digital/gamescale/main/install.sh | sh
+curl -fsSL https://github.com/arclight-digital/gamescale/releases/latest/download/install.sh | sh
 ```
 
 Or from a checkout (a checkout also installs the top-bar indicator

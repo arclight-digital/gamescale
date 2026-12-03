@@ -11,10 +11,14 @@
 //! shortest round-tripping form, so 1.3333333730697632 survives verbatim.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
+#[cfg(any(debug_assertions, feature = "test-display"))]
+use std::{
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 use crate::fsx;
 use crate::state::Monitor;
@@ -612,22 +616,29 @@ mod dbus {
 
 // ---------------------------------------------------------------------------
 // The backend the rest of gamescale talks to: mutter itself, or, for the test
-// suites, an external program called the way 2.x called its python one.
+// suites, an external program called the way 2.x called its python one. That
+// one exists only in debug builds and builds with the `test-display` feature:
+// a release binary has no way to hand the display to another program.
 // ---------------------------------------------------------------------------
 
 pub enum Display {
     Native,
+    #[cfg(any(debug_assertions, feature = "test-display"))]
     External(PathBuf),
 }
 
 impl Display {
     pub fn from_env() -> Display {
-        match std::env::var_os("GAMESCALE_DISPLAY_CMD") {
-            Some(cmd) if !cmd.is_empty() => Display::External(cmd.into()),
-            _ => Display::Native,
+        #[cfg(any(debug_assertions, feature = "test-display"))]
+        if let Some(cmd) = std::env::var_os("GAMESCALE_DISPLAY_CMD")
+            && !cmd.is_empty()
+        {
+            return Display::External(cmd.into());
         }
+        Display::Native
     }
 
+    #[cfg(any(debug_assertions, feature = "test-display"))]
     fn external(cmd: &Path, args: &[String], quiet: bool) -> Command {
         let mut c = Command::new(cmd);
         c.arg("-").args(args).stdin(Stdio::null());
@@ -651,6 +662,7 @@ impl Display {
                 }
                 r
             }
+            #[cfg(any(debug_assertions, feature = "test-display"))]
             Display::External(cmd) => {
                 let out = Self::external(cmd, &["read".into()], false)
                     .stdout(Stdio::piped())
@@ -695,6 +707,7 @@ impl Display {
                 }
                 r
             }
+            #[cfg(any(debug_assertions, feature = "test-display"))]
             Display::External(cmd) => {
                 let mut args = vec![if verify_only { "verify" } else { "apply" }.to_string()];
                 if pack {
@@ -729,6 +742,7 @@ impl Display {
                     Err(e) => warn(&e.msg),
                 }
             }
+            #[cfg(any(debug_assertions, feature = "test-display"))]
             Display::External(cmd) => {
                 let args = [
                     "watch".into(),

@@ -45,8 +45,11 @@ binary through `GAMESCALE_BIN`.
 external program, called the way 2.x called its python program:
 `<program> - read|verify|apply|watch ...`. `test/stubs.sh` points it at the
 existing stub, so `PY_LOG`, `DETECT_FIXTURE` and `PY_FAIL_RC` keep working.
-It has the same trust as every other `GAMESCALE_*` override. The broker's
-environment comes from the systemd user manager, which a sandbox cannot set.
+It exists only in debug builds and builds with the `test-display` feature;
+release.yml runs the suites against a static `test-display` build and
+publishes one without it, refusing a binary that still names the variable.
+The suites also point `DBUS_SESSION_BUS_ADDRESS` at nothing, so a binary
+without the seam fails its tests instead of rescaling the real desktop.
 
 The native display logic (snap, pack, hold, transforms, repr) is unit-tested
 in `src/display.rs` against a fake bus. Those tests are ports of

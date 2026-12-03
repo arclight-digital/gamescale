@@ -27,6 +27,10 @@ make_stubs() {
     mkdir -p "$dir"
     # gamescale calls the display program through this seam instead of mutter.
     export GAMESCALE_DISPLAY_CMD="$dir/python3"
+    # And if it ever doesn't (a release build, which has no seam), it must not
+    # reach the real mutter instead: a test run once rescaled the desktop it
+    # ran on. No session bus is reachable from a suite.
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/no-session-bus"
 
     # The display program. Records what it was asked to do, answers `read` from
     # the fixture, and refuses configurations that name a monitor the fixture

@@ -48,16 +48,30 @@ jobs:
       # Static, so one file runs on the host and inside every Flatpak runtime,
       # whatever glibc each ships. --target keeps the static flag off the build
       # scripts and proc macros, which cannot be linked that way.
+      #
+      # Built twice. The suites drive the display through GAMESCALE_DISPLAY_CMD,
+      # which only a test-display build has; the published binary is built
+      # without it, so nothing can hand its display calls to another program.
+      # The two differ only in that seam, and the published one is checked for
+      # any trace of it.
       - name: build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          RUSTFLAGS='-C target-feature=+crt-static' \
-            cargo build --release --locked --target x86_64-unknown-linux-gnu
-          cp target/x86_64-unknown-linux-gnu/release/gamescale gamescale-x86_64
+          out=target/x86_64-unknown-linux-gnu/release/gamescale
+          cargo build --release --locked --target x86_64-unknown-linux-gnu --features test-display
+          cp "$out" gamescale-tested
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          cp "$out" gamescale-x86_64
           file gamescale-x86_64
           file gamescale-x86_64 | grep -q 'static'
+          if grep -q GAMESCALE_DISPLAY_CMD gamescale-x86_64; then
+            echo "the published binary still has the display test seam" >&2
+            exit 1
+          fi
           ./gamescale-x86_64 --version
 
-      # The same gate as ci.yml, run against the binary being published.
+      # The same gate as ci.yml, run against the release build of this commit.
       # Duplicated on purpose: a release should not be publishable on the
       # strength of a green run from some earlier commit.
       - name: dependencies
@@ -71,7 +85,7 @@ jobs:
           cargo clippy --all-targets -- -D warnings
       - name: tests
         env:
-          GAMESCALE_BIN: ${{ github.workspace }}/gamescale-x86_64
+          GAMESCALE_BIN: ${{ github.workspace }}/gamescale-tested
         run: |
           cargo test --locked
           ./test/state_test.sh
